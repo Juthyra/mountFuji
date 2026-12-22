@@ -12,6 +12,12 @@ See `IMPROVEMENTS.md` for review findings and their status.
 
 ## Changelog (newest first)
 
+### 2026-12-22 — `feature/threejs-prototype` (3D prototype, step 1)
+- **Added — `prototype3d/`: a Three.js experiment beside the current app**, which is unchanged. Step 1 is sky, ground and a Mount Fuji framed like the 2D version (made more natural at the user's request: smooth slopes, gullies, long snow streaks, four layered mountain ranges with forest (pine and leafy tree shapes) on the near two and a few closer groves, mist at the foot). `npm run dev:3d` for live reload, `npm run build:3d` for one self-contained `prototype3d/dist/index.html` (not committed). `three` is a dev dependency.
+- **Added — step 2: the street** (road, kerbs, paved pavements, lane markings, zebra crossing) and a red torii gate that frames Fuji.
+- **Next:** growing buildings, cars, and the day/night cycle, one step at a time. Decide after that whether to move the whole app to 3D.
+
+
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)
 - **Changed — the last 506 lines of `main.js` moved into five modules; `main.js` is now 51 lines of wiring.** `governor.js` (frame governor and quality levels), `particles.js` (petals, leaves, snow, fireflies, fireworks, shooting stars, animation-speed sync), `frame.js` (`applyFrame`: palette, growth, HUD; and `tick`, the main loop), `controls.js` (buttons, keys, press-and-hold, scrubber, parallax, Restart) and `hooks.js` (`window.__fuji`). `paintBuilding` moved to `scene.js`, next to the buildings. `main.js` builds the modules in the order that matters (scene, traffic, weather, audio, governor, frame, controls, hooks) and starts the loop. Code unchanged; the page's own IIFE wrapper is gone because nothing is global any more.
 - **Changed — the three one-line explanations of `S.simDays`, `S.dayAcc` and `S.growthOverride`** that were left as stray comments by the earlier state rewrite are back next to their values in `state.js`.
