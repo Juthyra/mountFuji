@@ -17,7 +17,8 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Added — step 2: the street** (road, kerbs, paved pavements, lane markings, zebra crossing) and a red torii gate that frames Fuji.
 - **Added — step 3: the village.** Wooden houses with pitched roofs rise along both sides of the street; click or press R to replay.
 - **Added — step 4: day and night.** Sky, haze and light colours follow the 2D palettes; glowing sun, moon with seas and craters, twinkling stars, lit windows; Pause button, time slider and Space key.
-- **Next:** town and city buildings, cars, one step at a time. Decide after that whether to move the whole app to 3D.
+- **Added — step 5: the town.** About 12 seconds in, two-storey shophouses with cloth curtains and glowing red lanterns replace most roadside houses. Each building is merged into one mesh per material.
+- **Next:** city buildings, cars, one step at a time. Decide after that whether to move the whole app to 3D.
 
 
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)

@@ -2,7 +2,7 @@
    The framing copies the 2D version's 1600x900 picture: horizon at y=592, summit at y=208, cropped like "slice". */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Mesh, MeshLambertMaterial, BufferGeometry, Float32BufferAttribute,
-  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
+  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
 
@@ -234,7 +234,33 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
 })();
 
 // ---- the village: wooden houses along both sides of the street, rising one after another ----
-var houses = [];
+var houses = [], TOWN_AT = 12;                    // seconds after the start when the town begins to replace the village
+var lanternGlow = new MeshLambertMaterial({ color: 0xc9281c, emissive: 0xff3a1c, emissiveIntensity: .1 });
+var haloGlow = (function () {                        // soft light around each lantern at night
+  var cv = document.createElement("canvas"); cv.width = cv.height = 64;
+  radial(cv.getContext("2d"), 32, 32, 32, [[0, "255,150,90,.8"], [.35, "255,90,50,.3"], [1, "255,60,30,0"]]);
+  var map = new CanvasTexture(cv); map.colorSpace = SRGBColorSpace;
+  return new SpriteMaterial({ map: map, blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false, opacity: 0 });
+})();
+// merge a building's parts into one mesh per material, so a whole street stays cheap to draw
+function bake(group) {
+  var byMaterial = new Map();
+  group.children.slice().forEach(function (m) {
+    if (!m.isMesh) return;
+    m.updateMatrix();
+    var g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix);
+    var list = byMaterial.get(m.material) || { pos: [], nor: [] }, p = g.attributes.position.array, n = g.attributes.normal.array;
+    for (var i = 0; i < p.length; i++) { list.pos.push(p[i]); list.nor.push(n[i]); }
+    byMaterial.set(m.material, list);
+    group.remove(m);
+  });
+  byMaterial.forEach(function (list, material) {
+    var geo = new BufferGeometry();
+    geo.setAttribute("position", new Float32BufferAttribute(list.pos, 3));
+    geo.setAttribute("normal", new Float32BufferAttribute(list.nor, 3));
+    group.add(new Mesh(geo, material));
+  });
+}
 var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, emissiveIntensity: .15 });
 (function buildVillage() {
   var walls = [0xd9c9a5, 0x9a7351, 0xc7ab80].map(flat), roofs = [0x4c5566, 0x8f7444, 0x6b4a3c].map(flat);
@@ -269,14 +295,68 @@ var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, 
     if (hash(seed, 7) < .5) part(g, new BoxGeometry(1, 2.6, 1), stone, -d / 4, .7 + h + rise * .75, len * .22);                  // chimney
     g.position.set(x, 0, z);
     g.rotation.y = (x > 0 ? Math.PI : 0) + (hash(seed, 8) - .5) * .22;
-    g.scale.y = .001; g.visible = false;
-    scene.add(g);
-    houses.push({ group: g, delay: .4 + (-z - 60) / 90 + hash(seed, 9) * .6 });
+    return raise(g, .4 + (-z - 60) / 90 + hash(seed, 9) * .6);
+  }
+  // register a finished building; it rises at `delay` seconds and, if `until` is set later, sinks again at that time
+  function raise(g, delay) {
+    bake(g); g.scale.y = .001; g.visible = false; scene.add(g);
+    var entry = { group: g, delay: delay, until: Infinity };
+    houses.push(entry); return entry;
+  }
+  // a two-storey shophouse, front facing +x: open lit shop below, lattice windows above, lanterns under the eave
+  var plaster = [0xe6dcc4, 0xb98d62, 0xd2c3a2, 0x8a6546].map(flat), tiles = [0x3f4856, 0x4d5563, 0x59463c].map(flat);
+  var cloths = [0x2f4a7c, 0x8c2f2b, 0x3c6650, 0x6a3f6e].map(flat), cream = flat(0xf1e8d2);
+  function shophouse(sd, z, seed, delay) {
+    var g = new Group(), d = 11, len = 15 + hash(seed, 1) * 4, h1 = 5.4, h2 = 4 + hash(seed, 2) * 1.6, rise = 3 + hash(seed, 3) * 1.2, k;
+    var wall = plaster[Math.floor(hash(seed, 4) * 4)], roof = tiles[Math.floor(hash(seed, 5) * 3)], cloth = cloths[Math.floor(hash(seed, 6) * 4)];
+    var front = d / 2, top = .5 + h1 + h2;
+    part(g, new BoxGeometry(d + .6, .5, len + .6), stone, 0, .25, 0);
+    part(g, new BoxGeometry(d, h1 + h2, len), wall, 0, .5 + (h1 + h2) / 2, 0);
+    part(g, gable(d, rise, len), wall, 0, top, 0);
+    var slope = Math.atan2(rise, d / 2), run = Math.hypot(d / 2, rise) + 1.6;
+    [-1, 1].forEach(function (s2) {
+      part(g, new BoxGeometry(run, .55, len + 1.8), roof, s2 * (d / 4 + .6), top + rise / 2 - .25, 0).rotation.z = -s2 * slope;
+    });
+    part(g, new BoxGeometry(1, .7, len + 2.1), roof, 0, top + rise + .3, 0);
+    part(g, new BoxGeometry(3, .4, len + 1), roof, front + 1.1, h1 + .7, 0).rotation.z = -.28;                    // eave over the pavement
+    part(g, new BoxGeometry(.2, 3.6, len - 2), glow, front + .05, 2.5, 0);                                       // open shop front
+    for (k = 0; k < 5; k++) part(g, new BoxGeometry(.45, h1, .4), wood, front + .15, .5 + h1 / 2, (k / 4 - .5) * (len - .6));
+    part(g, new BoxGeometry(.35, .5, len), wood, front + .15, 4.55, 0);
+    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.12, 1.5, (len - 3) / 4 - .25), k % 2 ? cream : cloth, front + .5, 3.6, ((k + .5) / 4 - .5) * (len - 3));   // noren
+    part(g, new BoxGeometry(1.2, 1, len * .28), wood, front + .7, 1, len * .28);                                  // display bench
+    [-1, 0, 1].forEach(function (c) {                                                                            // upper windows
+      var wz = c * len * .31, wy = h1 + h2 * .62;
+      part(g, new BoxGeometry(.2, h2 * .5, len * .23), glow, front + .05, wy, wz);
+      for (k = -2; k <= 2; k++) part(g, new BoxGeometry(.2, h2 * .5, .14), wood, front + .15, wy, wz + k * len * .055);
+      part(g, new BoxGeometry(.4, .25, len * .26), wood, front + .15, wy - h2 * .27, wz);
+    });
+    [-1, 1].forEach(function (s2) {                                                                              // side windows
+      part(g, new BoxGeometry(2.4, 1.9, .2), glow, 1, h1 + h2 * .6, s2 * (len / 2 + .05));
+      part(g, new BoxGeometry(.2, 1.9, .3), wood, 1, h1 + h2 * .6, s2 * (len / 2 + .08));
+    });
+    var side = hash(seed, 7) < .5 ? -1 : 1;                                                                      // hanging sign
+    part(g, new BoxGeometry(1.7, 3.8, .35), cloth, front + 1.2, h1 + 3.2, side * (len / 2 - .6));
+    part(g, new BoxGeometry(1.1, 3.1, .42), cream, front + 1.2, h1 + 3.2, side * (len / 2 - .6));
+    [-1.5, -.5, .5, 1.5].forEach(function (c) {                                                                  // red paper lanterns
+      var lz = c * len * .27, lamp = part(g, new SphereGeometry(.62, 10, 8), lanternGlow, front + 2.1, 4.75, lz);
+      lamp.scale.y = 1.25;
+      part(g, new CylinderGeometry(.32, .32, .2, 8), wood, front + 2.1, 5.55, lz);
+      part(g, new CylinderGeometry(.32, .32, .2, 8), wood, front + 2.1, 3.95, lz);
+      var halo = new Sprite(haloGlow); halo.scale.set(5, 5, 1); halo.position.set(front + 2.4, 4.75, lz); g.add(halo);
+    });
+    g.position.set(sd * (18.4 + d / 2), 0, z);
+    g.rotation.y = sd > 0 ? Math.PI : 0;
+    return raise(g, delay);
   }
   [-1, 1].forEach(function (sd, side) {
     var i, z;
     for (i = 0, z = -74; z > -470; i++, z -= 26 + hash(i, side + 30) * 16)                // houses by the road
-      house(sd * (28 + hash(i, side + 40) * 7), z, i * 2 + side);
+    {
+      var old = house(sd * (28 + hash(i, side + 40) * 7), z, i * 2 + side);
+      if (hash(i, side + 70) > .8) continue;                                              // a few old houses stay
+      old.until = TOWN_AT + (-z - 60) / 45 + hash(i, side + 80) * 1.5;                     // the rest make way for shops
+      shophouse(sd, z, 300 + i * 2 + side, old.until + .8);
+    }
     for (i = 0; i < 9; i++)                                                               // scattered farmhouses behind
       house(sd * (55 + hash(i, side + 50) * 90), -120 - i * 44 - hash(i, side + 60) * 20, 100 + i * 2 + side);
   });
@@ -472,6 +552,7 @@ function setTime(tod) {
   sun.position.set((sx - 800) / 550, .25 + .6 * Math.sin(Math.PI * k), .3);
   stars.material.uniforms.fade.value = smooth(.55, .9, (Math.cos(tod * Math.PI * 2) + 1) / 2);
   windowGlow.emissiveIntensity = .1 + 1.1 * night;
+  lanternGlow.emissiveIntensity = .1 + 1.3 * night; haloGlow.opacity = .75 * night;
   mists.forEach(function (m) { m.material.uniforms.tint.value.copy(at("mist", tod)); });
   slider.value = Math.round(tod * 1000);
 }
@@ -482,13 +563,15 @@ var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 var slider = document.getElementById("tod"), playBtn = document.getElementById("play");
 var tod = .5, paused = still, start = performance.now(), last = start;
 function setPaused(v) { paused = v; playBtn.textContent = v ? "Play" : "Pause"; }
+var pinnedAge = null;
+function clamp01(v) { return Math.min(1, Math.max(0, v)); }
 function tick(now) {
   var dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now;
   if (!paused) tod = (tod + dt / DAY_SECONDS) % 1;
-  var t = still ? 1e9 : (now - start) / 1000;
+  var t = pinnedAge !== null ? pinnedAge : still ? 1e9 : (now - start) / 1000;
   houses.forEach(function (h) {
-    var p = Math.min(1, Math.max(0, (t - h.delay) / 1.4));
-    h.group.visible = p > 0; h.group.scale.y = Math.max(.001, 1 - Math.pow(1 - p, 3));
+    var p = clamp01((t - h.delay) / 1.4), gone = clamp01((t - h.until) / .9);
+    h.group.visible = p > 0 && gone < 1; h.group.scale.y = Math.max(.001, (1 - Math.pow(1 - p, 3)) * (1 - gone * gone));
   });
   setTime(tod);
   mistTime.value = still ? 0 : now / 1000;
@@ -496,7 +579,7 @@ function tick(now) {
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
-function replay() { start = performance.now(); }
+function replay() { pinnedAge = null; start = performance.now(); }
 slider.addEventListener("input", function () { setPaused(true); tod = slider.value / 1000 % 1; });
 playBtn.addEventListener("click", function () { setPaused(!paused); });
 window.addEventListener("keydown", function (e) {
@@ -505,6 +588,6 @@ window.addEventListener("keydown", function (e) {
   else if (e.code === "Space" && e.target !== playBtn) { e.preventDefault(); setPaused(!paused); }
 });
 renderer.domElement.addEventListener("click", replay);
-window.__fuji3d = { pin: function (v) { setPaused(true); tod = v % 1; } };       // test hook: freeze the time of day
+window.__fuji3d = { pin: function (v, age) { setPaused(true); tod = v % 1; pinnedAge = age === undefined ? null : age; } };   // test hook: freeze time of day and growth (seconds)
 setPaused(paused);
 requestAnimationFrame(tick);
