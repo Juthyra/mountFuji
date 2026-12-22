@@ -1,8 +1,8 @@
-/* 3D prototype, step 1: sky (CSS), ground, Mount Fuji with hills and mist, the street and torii gate. The current app in src/ is not touched.
+/* 3D prototype, step 1: sky (CSS), ground, Mount Fuji with hills and mist, the street, torii gate and village. The current app in src/ is not touched.
    The framing copies the 2D version's 1600x900 picture: horizon at y=592, summit at y=208, cropped like "slice". */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Mesh, MeshLambertMaterial, BufferGeometry, Float32BufferAttribute,
-  PlaneGeometry, BoxGeometry, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
+  PlaneGeometry, BoxGeometry, Group, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
 
@@ -232,6 +232,54 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
   sweptBeam(half + 4.2, height + 1, 1, .85, 2.3, z, black);   // black top rail
 })();
 
+// ---- the village: wooden houses along both sides of the street, rising one after another ----
+var houses = [];
+(function buildVillage() {
+  var walls = [0xd9c9a5, 0x9a7351, 0xc7ab80].map(flat), roofs = [0x4c5566, 0x8f7444, 0x6b4a3c].map(flat);
+  var wood = flat(0x4a3322), glow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0x6b4a14 }), stone = flat(0x8f8b84);
+  function part(group, geometry, material, x, y, z) {
+    var m = new Mesh(geometry, material); m.position.set(x, y, z); group.add(m); return m;
+  }
+  function gable(width, rise, length) {                 // triangular prism, ridge running along z
+    var sh = new Shape(); sh.moveTo(-width / 2, 0); sh.lineTo(width / 2, 0); sh.lineTo(0, rise); sh.closePath();
+    return new ExtrudeGeometry(sh, { depth: length, bevelEnabled: false }).translate(0, 0, -length / 2);
+  }
+  // one house, built facing +x (its door wall), then turned toward the street
+  function house(x, z, seed) {
+    var g = new Group(), d = 7 + hash(seed, 1) * 2.5, len = 9 + hash(seed, 2) * 5, h = 4.6 + hash(seed, 3) * 1.6, rise = 3 + hash(seed, 4) * 1.6;
+    var wall = walls[Math.floor(hash(seed, 5) * 3)], roof = roofs[Math.floor(hash(seed, 6) * 3)], k;
+    part(g, new BoxGeometry(d + .6, .7, len + .6), stone, 0, .35, 0);                     // stone footing
+    part(g, new BoxGeometry(d, h, len), wall, 0, .7 + h / 2, 0);
+    part(g, gable(d, rise, len), wall, 0, .7 + h, 0);                                     // gable ends
+    var slope = Math.atan2(rise, d / 2), run = Math.hypot(d / 2, rise) + 1.3;
+    [-1, 1].forEach(function (sd) {                                                       // two roof slabs with eaves
+      var r = part(g, new BoxGeometry(run, .5, len + 1.8), roof, sd * (d / 4 + .53), .7 + h + rise / 2 - .2, 0);
+      r.rotation.z = -sd * slope;
+    });
+    part(g, new BoxGeometry(.8, .6, len + 2), wood, 0, .95 + h + rise, 0);                // ridge beam
+    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.4, h, .4), wood, d / 2, .7 + h / 2, -len / 2 + .2 + k * (len - .4) / 3);    // posts
+    part(g, new BoxGeometry(.25, h * .68, 2), wood, d / 2 + .05, .7 + h * .34, 0);        // door
+    [-1, 1].forEach(function (sd) {
+      part(g, new BoxGeometry(.2, 1.9, 2.1), glow, d / 2 + .05, .7 + h * .56, sd * len * .32);                                   // paper windows
+      part(g, new BoxGeometry(.3, 1.9, .15), wood, d / 2 + .08, .7 + h * .56, sd * len * .32);
+      part(g, new BoxGeometry(1.8, 1.7, .2), glow, 0, .7 + h * .55, sd * (len / 2 + .05));
+    });
+    if (hash(seed, 7) < .5) part(g, new BoxGeometry(1, 2.6, 1), stone, -d / 4, .7 + h + rise * .75, len * .22);                  // chimney
+    g.position.set(x, 0, z);
+    g.rotation.y = (x > 0 ? Math.PI : 0) + (hash(seed, 8) - .5) * .22;
+    g.scale.y = .001; g.visible = false;
+    scene.add(g);
+    houses.push({ group: g, delay: .4 + (-z - 60) / 90 + hash(seed, 9) * .6 });
+  }
+  [-1, 1].forEach(function (sd, side) {
+    var i, z;
+    for (i = 0, z = -74; z > -470; i++, z -= 26 + hash(i, side + 30) * 16)                // houses by the road
+      house(sd * (28 + hash(i, side + 40) * 7), z, i * 2 + side);
+    for (i = 0; i < 9; i++)                                                               // scattered farmhouses behind
+      house(sd * (55 + hash(i, side + 50) * 90), -120 - i * 44 - hash(i, side + 60) * 20, 100 + i * 2 + side);
+  });
+})();
+
 // mist: soft horizontal sheets, painted once on a small canvas
 function buildMist(z, y, width, height, opacity, seed) {
   var cv = document.createElement("canvas"); cv.width = 512; cv.height = 64;
@@ -271,3 +319,25 @@ function resize() {
 }
 window.addEventListener("resize", resize);
 resize();
+
+// ---- time: the houses rise once, then the scene rests. Press R (or click) to watch it again.
+var start = 0, running = false;
+var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function grow(now) {
+  var t = still ? 1e9 : (now - start) / 1000, busy = false;
+  houses.forEach(function (h) {
+    var p = Math.min(1, Math.max(0, (t - h.delay) / 1.4)), e = 1 - Math.pow(1 - p, 3);
+    h.group.visible = p > 0; h.group.scale.y = Math.max(.001, e);
+    if (p < 1) busy = true;
+  });
+  renderer.render(scene, camera);
+  running = busy;
+  if (busy) requestAnimationFrame(grow);
+}
+function replay() {
+  start = performance.now();
+  if (!running) { running = true; requestAnimationFrame(grow); }
+}
+window.addEventListener("keydown", function (e) { if (e.code === "KeyR" && !e.ctrlKey && !e.metaKey) replay(); });
+renderer.domElement.addEventListener("click", replay);
+replay();
