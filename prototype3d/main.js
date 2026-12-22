@@ -2,7 +2,7 @@
    The framing copies the 2D version's 1600x900 picture: horizon at y=592, summit at y=208, cropped like "slice". */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Mesh, MeshLambertMaterial, BufferGeometry, Float32BufferAttribute,
-  PlaneGeometry, BoxGeometry, Group, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
+  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
 
@@ -19,7 +19,8 @@ scene.fog = new Fog(0xdcedf6, 800, 7000);         // haze toward the horizon col
 var camera = new PerspectiveCamera(40, 1, 5, 12000);
 camera.position.set(0, EYE, 0);
 
-scene.add(new HemisphereLight(0xdff0ff, 0x59684f, 1.7));
+var hemi = new HemisphereLight(0xdff0ff, 0x59684f, 1.7);
+scene.add(hemi);
 var sun = new DirectionalLight(0xfff1d6, 2.5);
 sun.position.set(-1, .55, .25);
 scene.add(sun);
@@ -234,9 +235,10 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
 
 // ---- the village: wooden houses along both sides of the street, rising one after another ----
 var houses = [];
+var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, emissiveIntensity: .15 });
 (function buildVillage() {
   var walls = [0xd9c9a5, 0x9a7351, 0xc7ab80].map(flat), roofs = [0x4c5566, 0x8f7444, 0x6b4a3c].map(flat);
-  var wood = flat(0x4a3322), glow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0x6b4a14 }), stone = flat(0x8f8b84);
+  var wood = flat(0x4a3322), glow = windowGlow, stone = flat(0x8f8b84);
   function part(group, geometry, material, x, y, z) {
     var m = new Mesh(geometry, material); m.position.set(x, y, z); group.add(m); return m;
   }
@@ -280,25 +282,51 @@ var houses = [];
   });
 })();
 
-// mist: soft horizontal sheets, painted once on a small canvas
-function buildMist(z, y, width, height, opacity, seed) {
-  var cv = document.createElement("canvas"); cv.width = 512; cv.height = 64;
-  var g = cv.getContext("2d");
-  for (var i = 0; i < 34; i++) {
-    var rx = 30 + hash(i, seed) * 60, px = rx + hash(i, seed + 1) * (512 - 2 * rx), py = 34 + (hash(i, seed + 2) - .5) * 16;
-    g.save(); g.translate(px, py); g.scale(1, (9 + hash(i, seed + 3) * 9) / rx);
-    var grad = g.createRadialGradient(0, 0, 0, 0, 0, rx);
-    grad.addColorStop(0, "rgba(255,255,255,.3)"); grad.addColorStop(1, "rgba(255,255,255,0)");
-    g.fillStyle = grad; g.beginPath(); g.arc(0, 0, rx, 0, Math.PI * 2); g.fill(); g.restore();
-  }
-  var map = new CanvasTexture(cv); map.colorSpace = SRGBColorSpace;
-  var mesh = new Mesh(new PlaneGeometry(width, height), new MeshBasicMaterial({ map: map, transparent: true, opacity: opacity, depthWrite: false, fog: false }));
-  mesh.position.set(0, y, z);
-  return mesh;
+// ---- mist: banks of drifting noise lying between the mountain ranges, thick near the ground with wispy, uneven tops ----
+var mists = [], mistTime = { value: 0 };
+function buildMist(z, height, opacity, speed, seed) {
+  var width = -z * 3.4;                             // always wider than the view at that distance
+  var mesh = new Mesh(new PlaneGeometry(width, height), new ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { time: mistTime, tint: { value: new Color(0xffffff) }, opacity: { value: opacity }, speed: { value: speed },
+      seed: { value: seed }, size: { value: new Vector2(width, height) } },
+    vertexShader: "varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+    fragmentShader: [
+      "uniform float time, opacity, speed, seed; uniform vec2 size; uniform vec3 tint; varying vec2 vUv;",
+      "float hash(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }",
+      "float noise(vec2 p) {",
+      "  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
+      "  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);",
+      "}",
+      "float fbm(vec2 p) {",
+      "  float v = 0.0, k = .5;",
+      "  for (int i = 0; i < 5; i++) { v += k * noise(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3; k *= .5; }",
+      "  return v / .97;",
+      "}",
+      "void main() {",
+      "  float x = (vUv.x - .5) * size.x + time * speed, y = vUv.y * size.y;",
+      "  vec2 p = vec2(x / 190.0, y / 62.0) + seed;",
+      "  vec2 bend = vec2(fbm(p + time * .012), fbm(p + 5.2 - time * .016)) - .5;",      // swirl
+      "  float wisps = fbm(p + bend * 1.7);",
+      "  float bank = smoothstep(.28, .72, fbm(vec2(x / 520.0 + seed * 3.0, time * .008)));",   // where the mist gathers, and gaps
+      "  float top = .22 + .62 * bank;",
+      "  float body = 1.0 - smoothstep(top * .15, top, vUv.y + (wisps - .5) * .55);",
+      "  float a = body * mix(.35, 1.0, bank) * smoothstep(.18, .62, wisps + .22 * (1.0 - vUv.y));",
+      "  a *= smoothstep(0.0, .1, vUv.y) * (1.0 - smoothstep(.72, 1.0, vUv.y));",          // never show the edges of the sheet
+      "  gl_FragColor = vec4(tint, a * opacity);",
+      "  #include <colorspace_fragment>",
+      "}"
+    ].join("\n")
+  }));
+  mesh.position.set(0, height / 2 - height * .06, z);
+  mists.push(mesh); scene.add(mesh);
 }
-scene.add(buildMist(-1320, 74, 1900, 130, .85, 5));
-scene.add(buildMist(-1300, 26, 2900, 90, .7, 8));
-scene.add(buildMist(-960, 22, 2300, 55, .55, 21));
+// z, height, opacity, drift speed, seed: far to near
+buildMist(-2250, 260, .6, 3, 1.7);
+buildMist(-1420, 210, .8, 5, 4.1);
+buildMist(-1340, 120, .65, -4, 9.6);
+buildMist(-945, 85, .55, 6, 14.3);
+buildMist(-655, 34, .32, 5, 21.8);
 
 var meadow = new Color(0x6f9355);
 scene.add(surface(400, 300, function (u, v) {                // rows are packed near the horizon-to-camera range that is visible
@@ -315,29 +343,168 @@ function resize() {
   camera.fov = 2 * Math.atan(h / 2 / (REF.focal * k)) * 180 / Math.PI;
   camera.setViewOffset(w, h, 0, -(REF.horizon - REF.h / 2) * k, w, h);     // lens shift: horizon low, verticals stay upright
   camera.updateProjectionMatrix();
+  if (stars) stars.material.uniforms.scale.value = Math.min(window.devicePixelRatio, 2) * Math.max(.8, Math.min(1.5, k));
   renderer.render(scene, camera);
 }
 window.addEventListener("resize", resize);
 resize();
 
-// ---- time: the houses rise once, then the scene rests. Press R (or click) to watch it again.
-var start = 0, running = false;
-var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-function grow(now) {
-  var t = still ? 1e9 : (now - start) / 1000, busy = false;
-  houses.forEach(function (h) {
-    var p = Math.min(1, Math.max(0, (t - h.delay) / 1.4)), e = 1 - Math.pow(1 - p, 3);
-    h.group.visible = p > 0; h.group.scale.y = Math.max(.001, e);
-    if (p < 1) busy = true;
+// ---- the sky: sun, moon and stars, placed with the 2D version's screen coordinates at a great distance ----
+function skyPoint(sx, sy, dist) { return [(sx - REF.w / 2) / REF.focal * dist, EYE + (REF.horizon - sy) / REF.focal * dist, -dist]; }
+// a square picture painted on a canvas, shown flat in the sky
+function skyPicture(world, size, paint) {
+  var cv = document.createElement("canvas"); cv.width = cv.height = size;
+  paint(cv.getContext("2d"), size / 2);
+  var map = new CanvasTexture(cv); map.colorSpace = SRGBColorSpace;
+  var m = new Mesh(new PlaneGeometry(world, world), new MeshBasicMaterial({ map: map, transparent: true, depthWrite: false, fog: false }));
+  scene.add(m); return m;
+}
+// soft round gradient; stops: [distance 0..1, "r,g,b,a"]
+function radial(g, x, y, r, stops) {
+  var grad = g.createRadialGradient(x, y, 0, x, y, r);
+  stops.forEach(function (s) { grad.addColorStop(s[0], "rgba(" + s[1] + ")"); });
+  g.fillStyle = grad; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+}
+// sun: a white-hot core that melts into a wide glow (tinted by the time of day through material.color)
+var sunDisc = skyPicture(1500, 512, function (g, c) {
+  radial(g, c, c, c, [[0, "255,255,255,.75"], [.18, "255,246,215,.45"], [.45, "255,232,180,.14"], [1, "255,220,160,0"]]);
+  radial(g, c, c, c * .21, [[0, "255,255,255,1"], [.72, "255,253,240,1"], [1, "255,244,205,0"]]);
+});
+// moon: pale disc with darker "seas", craters, a darkened edge and a faint halo
+var moonDisc = skyPicture(700, 512, function (g, c) {
+  var r = c * .38, i;
+  radial(g, c, c, c, [[0, "190,210,255,.45"], [.4, "170,195,255,.2"], [.7, "160,185,255,.06"], [1, "160,185,255,0"]]);
+  g.save(); g.beginPath(); g.arc(c, c, r, 0, Math.PI * 2); g.clip();
+  g.fillStyle = "#e6e8ea"; g.fillRect(c - r, c - r, r * 2, r * 2);
+  [[-.35, -.35, .34], [-.1, -.52, .22], [.2, -.28, .27], [.38, -.02, .24], [-.48, .02, .3], [-.3, .28, .2], [.05, .05, .18], [.55, -.35, .13]].forEach(function (p, k) {
+    for (i = 0; i < 9; i++) radial(g, c + (p[0] + (hash(i, k + 400) - .5) * p[2]) * r, c + (p[1] + (hash(i, k + 420) - .5) * p[2]) * r,
+      p[2] * r * (.45 + .4 * hash(i, k + 440)), [[0, "112,122,140,.3"], [.6, "118,128,146,.18"], [1, "125,135,150,0"]]);
   });
+  for (i = 0; i < 90; i++) {                        // small craters: dark floor, light rim
+    var a = hash(i, 501) * Math.PI * 2, d = Math.sqrt(hash(i, 502)) * r * .94, x = c + Math.cos(a) * d, y = c + Math.sin(a) * d;
+    var size = 1.5 + Math.pow(hash(i, 503), 3) * r * .09;
+    radial(g, x, y, size, [[0, "105,112,125,.35"], [.7, "110,118,130,.2"], [.85, "255,255,255,.35"], [1, "255,255,255,0"]]);
+  }
+  radial(g, c - r * .12, c + r * .66, r * .16, [[0, "255,255,255,.9"], [1, "255,255,255,0"]]);      // the bright young crater
+  for (i = 0; i < 9; i++) {                         // and its rays
+    var ray = -Math.PI * (.1 + .8 * i / 8) + (hash(i, 504) - .5) * .3;
+    g.strokeStyle = "rgba(255,255,255,.16)"; g.lineWidth = 2; g.beginPath(); g.moveTo(c - r * .12, c + r * .66);
+    g.lineTo(c - r * .12 + Math.cos(ray) * r, c + r * .66 + Math.sin(ray) * r); g.stroke();
+  }
+  radial(g, c - r * .25, c - r * .25, r * 1.4, [[0, "0,0,0,0"], [.55, "20,30,60,0"], [1, "20,30,60,.55"]]);     // rounded, darker edge
+  g.restore();
+});
+
+// stars: each has its own size, colour and twinkling rhythm; the brightest ones flash a small cross
+var stars = (function () {
+  var COUNT = 650, pos = [], col = [], data = [], tints = [new Color(0xffffff), new Color(0xbcd4ff), new Color(0xffe6bd)];
+  for (var i = 0; i < COUNT; i++) {
+    pos.push.apply(pos, skyPoint(-200 + hash(i, 301) * 2000, -150 + Math.pow(hash(i, 302), 1.3) * 660, 6000));
+    var c = tints[Math.floor(Math.pow(hash(i, 303), 2) * 3)];
+    col.push(c.r, c.g, c.b);
+    data.push(i < 28 ? 11 + hash(i, 304) * 8 : 1.6 + Math.pow(hash(i, 304), 3) * 3.4, hash(i, 305) * 6.283, 1.2 + hash(i, 306) * 3.5);
+  }
+  var geo = new BufferGeometry();
+  geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  geo.setAttribute("tint", new Float32BufferAttribute(col, 3));
+  geo.setAttribute("star", new Float32BufferAttribute(data, 3));          // size, phase, speed
+  var p = new Points(geo, new ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { time: { value: 0 }, fade: { value: 0 }, scale: { value: 1 } },
+    vertexShader: [
+      "attribute vec3 tint; attribute vec3 star; uniform float time; uniform float scale;",
+      "varying vec3 vTint; varying float vLight; varying float vCross;",
+      "void main() {",
+      "  float wave = .6 * sin(time * star.z + star.y) + .4 * sin(time * star.z * 2.7 + star.y * 3.1);",
+      "  vTint = tint; vLight = .65 + .35 * wave; vCross = step(8.0, star.x);",
+      "  gl_PointSize = star.x * (.85 + .25 * wave) * scale;",
+      "  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);",
+      "}"
+    ].join("\n"),
+    fragmentShader: [
+      "uniform float fade; varying vec3 vTint; varying float vLight; varying float vCross;",
+      "void main() {",
+      "  vec2 q = gl_PointCoord * 2.0 - 1.0; float d = length(q);",
+      "  float soft = 1.0 - smoothstep(.2, 1.0, d);",
+      "  float core = 1.0 - smoothstep(.12, .3, d); float halo = pow(max(0.0, 1.0 - d), 3.0) * .6;",
+      "  float rays = (max(0.0, 1.0 - abs(q.x) * 9.0) + max(0.0, 1.0 - abs(q.y) * 9.0)) * pow(max(0.0, 1.0 - d), 1.5);",
+      "  float a = mix(soft, min(1.0, core + halo + rays), vCross);",
+      "  gl_FragColor = vec4(vTint, a * vLight * fade);",
+      "}"
+    ].join("\n")
+  }));
+  scene.add(p); return p;
+})();
+
+// ---- time of day: 0 midnight, .25 sunrise, .5 noon, .75 sunset (colours taken from the 2D palettes) ----
+function keys(a, b, c, d) { return [a, b, c, d, a].map(function (h) { return new Color(h); }); }
+var PAL = {
+  skyTop: keys(0x080e2c, 0x47549b, 0x6db9e8, 0x393d78), skyMid: keys(0x152047, 0xd78ba1, 0xa9d9f2, 0xc96a70),
+  skyLow: keys(0x2a3a66, 0xffd9ae, 0xeef8fc, 0xff9e5e), haze: keys(0x243258, 0xf0c9b8, 0xdcedf6, 0xd99a86),
+  light: keys(0x8fa8e0, 0xffc08a, 0xfff1d6, 0xff9a5c), ambient: keys(0x5a6cae, 0xc9b6d8, 0xdff0ff, 0xc3a0c0),
+  sun: keys(0xffb36b, 0xffb36b, 0xfff4c1, 0xff8c4a), mist: keys(0x5a6a9c, 0xffe0d0, 0xffffff, 0xffc4a8)
+};
+var LEVEL = { sun: [.7, 1.7, 2.5, 1.8], ambient: [.75, 1.2, 1.7, 1.2] };
+var tmp = {};
+function at(name, tod) {                             // colour between the two nearest keyframes
+  var p = tod * 4, i = Math.min(3, Math.floor(p)), f = p - i;
+  return (tmp[name] || (tmp[name] = new Color())).copy(PAL[name][i]).lerp(PAL[name][i + 1], f * f * (3 - 2 * f));
+}
+function level(name, tod) {
+  var p = tod * 4, i = Math.min(3, Math.floor(p)), k = LEVEL[name];
+  return k[i] + (k[(i + 1) % 4] - k[i]) * smooth(0, 1, p - i);
+}
+function setTime(tod) {
+  var night = smooth(.35, .8, (Math.cos(tod * Math.PI * 2) + 1) / 2);
+  document.body.style.background = "linear-gradient(#" + at("skyTop", tod).getHexString() + ", #" + at("skyMid", tod).getHexString() +
+    " 36%, #" + at("skyLow", tod).getHexString() + " 66%)";
+  scene.fog.color.copy(at("haze", tod));
+  hemi.color.copy(at("ambient", tod)); hemi.intensity = level("ambient", tod);
+  // the sun crosses from right to left between sunrise and sunset, the moon does the same at night
+  var p = (tod - .25) / .5, q = ((tod - .75 + 1) % 1) / .5, day = p >= 0 && p <= 1, k = day ? p : Math.min(1, q);
+  var sx = 1350 - 1100 * k, sy = 592 - 470 * Math.sin(Math.PI * k);
+  var body = day ? sunDisc : moonDisc, other = day ? moonDisc : sunDisc;
+  body.visible = true; other.visible = false;
+  body.position.fromArray(skyPoint(sx, sy, 5000));
+  sunDisc.material.color.copy(at("sun", tod));
+  sun.color.copy(at("light", tod));
+  sun.intensity = level("sun", tod) * (.35 + .65 * smooth(0, .15, Math.sin(Math.PI * k)));      // soft hand-over at the horizon
+  sun.position.set((sx - 800) / 550, .25 + .6 * Math.sin(Math.PI * k), .3);
+  stars.material.uniforms.fade.value = smooth(.55, .9, (Math.cos(tod * Math.PI * 2) + 1) / 2);
+  windowGlow.emissiveIntensity = .1 + 1.1 * night;
+  mists.forEach(function (m) { m.material.uniforms.tint.value.copy(at("mist", tod)); });
+  slider.value = Math.round(tod * 1000);
+}
+
+// ---- time passing: the houses rise once, the day keeps turning ----
+var DAY_SECONDS = 30;
+var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var slider = document.getElementById("tod"), playBtn = document.getElementById("play");
+var tod = .5, paused = still, start = performance.now(), last = start;
+function setPaused(v) { paused = v; playBtn.textContent = v ? "Play" : "Pause"; }
+function tick(now) {
+  var dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now;
+  if (!paused) tod = (tod + dt / DAY_SECONDS) % 1;
+  var t = still ? 1e9 : (now - start) / 1000;
+  houses.forEach(function (h) {
+    var p = Math.min(1, Math.max(0, (t - h.delay) / 1.4));
+    h.group.visible = p > 0; h.group.scale.y = Math.max(.001, 1 - Math.pow(1 - p, 3));
+  });
+  setTime(tod);
+  mistTime.value = still ? 0 : now / 1000;
+  stars.material.uniforms.time.value = still ? 0 : now / 1000;     // keeps twinkling while the day is paused
   renderer.render(scene, camera);
-  running = busy;
-  if (busy) requestAnimationFrame(grow);
+  requestAnimationFrame(tick);
 }
-function replay() {
-  start = performance.now();
-  if (!running) { running = true; requestAnimationFrame(grow); }
-}
-window.addEventListener("keydown", function (e) { if (e.code === "KeyR" && !e.ctrlKey && !e.metaKey) replay(); });
+function replay() { start = performance.now(); }
+slider.addEventListener("input", function () { setPaused(true); tod = slider.value / 1000 % 1; });
+playBtn.addEventListener("click", function () { setPaused(!paused); });
+window.addEventListener("keydown", function (e) {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "KeyR") replay();
+  else if (e.code === "Space" && e.target !== playBtn) { e.preventDefault(); setPaused(!paused); }
+});
 renderer.domElement.addEventListener("click", replay);
-replay();
+window.__fuji3d = { pin: function (v) { setPaused(true); tod = v % 1; } };       // test hook: freeze the time of day
+setPaused(paused);
+requestAnimationFrame(tick);
