@@ -18,7 +18,10 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Added — step 3: the village.** Wooden houses with pitched roofs rise along both sides of the street; click or press R to replay.
 - **Added — step 4: day and night.** Sky, haze and light colours follow the 2D palettes; glowing sun, moon with seas and craters, twinkling stars, lit windows; Pause button, time slider and Space key.
 - **Added — step 5: the town.** About 12 seconds in, two-storey shophouses with cloth curtains and glowing red lanterns replace most roadside houses. Each building is merged into one mesh per material.
-- **Next:** city buildings, cars, one step at a time. Decide after that whether to move the whole app to 3D.
+- **Added — step 6: the city.** From about 27 seconds, concrete blocks rise behind and between the shops: three facade styles, rooftop tanks and aerials, windows that light up at night.
+- **Changed — realism pass.** Shader-textured plaster, wood, tile, thatch, concrete and asphalt; verandas, plants, sills and pipes; shadows from the sun's side; glass mirrors the sky and the sun or moon where it is drawn.
+- **Added — fast forward:** 1x, 2x, 4x, 8x (button or F) for the day and the growth together. Pause now stops both.
+- **Next:** neon and signs, cars, one step at a time. Decide after that whether to move the whole app to 3D.
 
 
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)

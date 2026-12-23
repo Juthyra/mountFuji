@@ -11,11 +11,12 @@
   #dock { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 10px; align-items: center;
           padding: 7px 14px; border-radius: 999px; background: rgba(12,17,34,.55); }
   #dock button { min-width: 64px; padding: 7px 12px; border: 0; border-radius: 999px; cursor: pointer; font: 600 12px system-ui, sans-serif; }
+  #dock #speed.on { background: #ffd76e; }
   #tod { width: 160px; accent-color: #ffd76e; }
 </style>
 </head>
 <body>
-<div id="dock"><button id="play" type="button">Pause</button><input id="tod" type="range" min="0" max="1000" value="500" aria-label="Time of day"></div>
+<div id="dock"><button id="play" type="button">Pause</button><button id="speed" type="button" title="Fast forward (F)" aria-label="Fast forward speed">▶▶ 1×</button><input id="tod" type="range" min="0" max="1000" value="500" aria-label="Time of day"></div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

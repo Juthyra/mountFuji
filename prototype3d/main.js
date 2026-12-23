@@ -2,7 +2,7 @@
    The framing copies the 2D version's 1600x900 picture: horizon at y=592, summit at y=208, cropped like "slice". */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Mesh, MeshLambertMaterial, BufferGeometry, Float32BufferAttribute,
-  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
+  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, MeshPhongMaterial, PCFShadowMap, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
 
@@ -19,11 +19,16 @@ scene.fog = new Fog(0xdcedf6, 800, 7000);         // haze toward the horizon col
 var camera = new PerspectiveCamera(40, 1, 5, 12000);
 camera.position.set(0, EYE, 0);
 
-var hemi = new HemisphereLight(0xdff0ff, 0x59684f, 1.7);
+var hemi = new HemisphereLight(0xdff0ff, 0x8a8578, 1.7);
 scene.add(hemi);
 var sun = new DirectionalLight(0xfff1d6, 2.5);
-sun.position.set(-1, .55, .25);
-scene.add(sun);
+scene.add(sun, sun.target);
+sun.target.position.set(0, 0, -230);                       // the shadow map covers the street and the city
+sun.castShadow = true;
+sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -.0006; sun.shadow.normalBias = .25;
+sun.shadow.camera.left = sun.shadow.camera.bottom = -240; sun.shadow.camera.right = sun.shadow.camera.top = 240;
+sun.shadow.camera.near = 50; sun.shadow.camera.far = 1100;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = PCFShadowMap; renderer.shadowMap.autoUpdate = false;
 
 // repeatable value noise in 0..1, so the landscape looks the same on every visit
 function hash(i, j) { var v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); }
@@ -187,6 +192,96 @@ var groves = [];
 });
 plant(groves, 0x477a42, 71);
 
+// ---- surfaces: every wall, roof and window is textured by the shader from its position (no image files) ----
+var PLASTER = 1, CONCRETE = 2, WOOD = 3, TILE = 4, THATCH = 5, ASPHALT = 6, STONE = 7, GLASS = 8, LEAF = 9;
+// what the glass mirrors: the sky colours of the moment, and the sun or moon exactly where it is drawn
+var mirror = { sunDir: { value: new Vector3(0, 1, 0) }, sunTint: { value: new Color() }, sunPower: { value: 1 },
+  skyTop: { value: new Color() }, skyMid: { value: new Color() }, skyLow: { value: new Color() } };
+var SURFACE_GLSL = [
+  "varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec2 vS;",
+  "uniform vec3 sunDir, sunTint, skyTop, skyMid, skyLow; uniform float sunPower;",
+  "float h2(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }",
+  "float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
+  "  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }",
+  "float f2(vec2 p) { return n2(p) * .55 + n2(p * 2.1 + 3.7) * .3 + n2(p * 4.3 + 9.1) * .15; }"
+].join("\n");
+var PATTERN_GLSL = [
+  "{",
+  "  float near = 1.0 - smoothstep(110.0, 330.0, length(vViewPosition));",                      // fine detail fades out before it can flicker
+  "  float u = abs(vN.x) > .5 ? vP.z : vP.x, y = vP.y, k = 1.0; vec2 s = vS;",
+  "  float big = f2(vec2(u * .22, y * .3) + s);",
+  "  #if KIND == 1 || KIND == 2",                                                                // plaster, concrete: stains, rain streaks, dirty foot
+  "    k = .8 + .36 * big;",
+  "    k *= 1.0 - .26 * smoothstep(.5, .85, n2(vec2(u * 1.5, y * .07) + s));",
+  "    k *= 1.0 + (n2(vec2(u, y) * 5.0 + s) - .5) * .16 * near;",
+  "    k *= mix(.68, 1.0, smoothstep(0.0, 3.2, y + big));",
+  "  #endif",
+  "  #if KIND == 2",
+  "    k *= 1.0 - .2 * near * (1.0 - smoothstep(.0, .05, abs(fract((y - 4.4) / 3.3 + .5) - .5)));",  // casting joints
+  "  #endif",
+  "  #if KIND == 3",                                                                             // wood: separate weathered boards
+  "    float b = u / .62; k = .62 + .5 * h2(vec2(floor(b), 3.0) + floor(s)) + (n2(vec2(u * 13.0, y * .8) + s) - .5) * .4 * near;",
+  "    k *= 1.0 - .5 * near * (1.0 - smoothstep(.0, .09, .5 - abs(fract(b) - .5)));",
+  "    k *= mix(.66, 1.0, smoothstep(0.0, 2.6, y));",
+  "  #endif",
+  "  #if KIND == 4",                                                                             // tiles: overlapping courses
+  "    float c = vP.z / .7, r = abs(vP.x) / .85; k = .72 + .42 * h2(vec2(floor(c), floor(r)) + floor(s));",
+  "    k = mix(.92, k, .35 + .65 * near); k *= 1.0 - .45 * near * smoothstep(.72, 1.0, fract(r));",
+  "    k *= 1.0 - .35 * near * smoothstep(.3, .5, abs(fract(c) - .5)); k *= .82 + .36 * f2(vP.xz * .3 + s);",
+  "  #endif",
+  "  #if KIND == 5",                                                                             // thatch: combed straw, a little moss
+  "    k = .62 + .7 * mix(.5, n2(vec2(vP.z * 8.0, vP.x * 1.1) + s), .35 + .65 * near); k *= .82 + .16 * smoothstep(0.0, .5, fract(abs(vP.x) / 1.5));",
+  "    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.12, .18, .06), .55 * smoothstep(.52, .75, f2(vP.xz * .35 + s)));",
+  "  #endif",
+  "  #if KIND == 6",                                                                             // asphalt: patches, grit, worn wheel tracks
+  "    k = .78 + .36 * f2(vW.xz * vec2(.16, .05)) + (n2(vW.xz * 4.0) - .5) * .3 * near;",
+  "    k *= 1.0 + .1 * (1.0 - smoothstep(.4, 1.5, abs(abs(abs(vW.x) - 5.8) - 1.9)));",
+  "  #endif",
+  "  #if KIND == 7",
+  "    k = .8 + .32 * f2(vW.xz * .23) + (n2(vW.xz * 3.0 + vW.y * 2.0) - .5) * .2 * near;",
+  "  #endif",
+  "  #if KIND == 9",
+  "    k = .55 + .9 * n2(vP.xz * 3.1 + vP.y * 2.3 + s);",
+  "  #endif",
+  "  diffuseColor.rgb *= k;",
+  "}"
+].join("\n");
+var MIRROR_GLSL = [
+  "#if KIND == 8",
+  "{",
+  "  vec3 eye = normalize(-vViewPosition);",                                                     // the camera never turns, so view space = world space
+  "  vec3 gn = normalize(normal + vec3(n2(vP.zy * .9 + vS) - .5, n2(vP.yz * .8 + vS + 7.0) - .5, n2(vP.xy * .9 + vS + 3.0) - .5) * .035);",   // slightly wavy panes
+  "  vec3 d = reflect(eye, gn);",
+  "  vec3 sky = mix(skyLow, skyMid, smoothstep(0.0, .22, d.y)); sky = mix(sky, skyTop, smoothstep(.2, .7, d.y));",
+  "  float roofline = .05 + .16 * n2(vec2(d.x * 9.0 + vW.z * .05, 2.0));",
+  "  sky = mix(sky * .38, sky, smoothstep(roofline - .02, roofline + .02, d.y));",               // the street opposite, as a dark skyline
+  "  float aim = max(0.0, dot(d, sunDir));",
+  "  vec3 glare = sunTint * sunPower * (4.0 * smoothstep(.9965, .9992, aim) + .9 * pow(aim, 220.0) + .28 * pow(aim, 26.0));",
+  "  float fresnel = .3 + .6 * pow(1.0 - max(0.0, dot(-eye, gn)), 3.0);",
+  "  outgoingLight = mix(outgoingLight - totalEmissiveRadiance, sky, fresnel) + totalEmissiveRadiance + glare * (.35 + fresnel);",
+  "}",
+  "#endif"
+].join("\n");
+function mat(color, kind, extra) {
+  var m = new MeshPhongMaterial(Object.assign({ color: color, specular: 0x000000 }, extra));
+  m.defines = { KIND: kind };
+  m.customProgramCacheKey = function () { return "surface" + kind; };
+  m.onBeforeCompile = function (sh) {
+    Object.assign(sh.uniforms, mirror);
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec2 vS;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvP = position; vN = normal; vS = modelMatrix[3].xz; vW = (modelMatrix * vec4(position, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", "#include <common>\n" + SURFACE_GLSL)
+      .replace("#include <color_fragment>", "#include <color_fragment>\n" + PATTERN_GLSL)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\n#if KIND == 4\nnormal = normalize(normal + vec3(0.0, 0.0, sin(vP.z / .7 * 6.2832) * .4 * (1.0 - smoothstep(110.0, 330.0, length(vViewPosition)))));\n#endif")
+      .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n#if KIND == 8\ntotalEmissiveRadiance *= .45 + .85 * n2(vec2(vP.x + vP.z, vP.y) * .55 + vS);\n#endif")
+      .replace("#include <opaque_fragment>", MIRROR_GLSL + "\n#include <opaque_fragment>");
+  };
+  return m;
+}
+var SHEEN = { specular: 0x4a4a4a, shininess: 22 };             // tiles and road catch the light from the sun's side
+
 // ---- the street: road, pavements, markings and the torii gate, on the 2D version's proportions (road half-width, crossing depth)
 var NEAR_Z = -20, END_Z = -760, ROAD = 11.9, WALK = 17.1;
 function flat(color) { return new MeshLambertMaterial({ color: color }); }
@@ -199,7 +294,7 @@ function box(w, h, d, x, y, z, material) {
   var m = new Mesh(new BoxGeometry(w, h, d), material); m.position.set(x, y, z); scene.add(m); return m;
 }
 (function buildStreet() {
-  var asphalt = flat(0x565d68), paint = flat(0xf1ead0), kerb = flat(0xd9d8d2), paving = [flat(0xaeaca6), flat(0xa3a19c)], i, z;
+  var asphalt = mat(0x5c6066, ASPHALT, { specular: 0x3a3a3a, shininess: 14 }), paint = flat(0xf1ead0), kerb = flat(0xd9d8d2), paving = [mat(0xb4b1a9, STONE), mat(0xa6a39c, STONE)], i, z;
   slab(-ROAD, ROAD, NEAR_Z, END_Z, .15, asphalt);
   [-1, 1].forEach(function (sd) {
     box(.7, .5, NEAR_Z - END_Z, sd * (ROAD + .35), .25, (NEAR_Z + END_Z) / 2, kerb);
@@ -234,7 +329,13 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
 })();
 
 // ---- the village: wooden houses along both sides of the street, rising one after another ----
-var houses = [], TOWN_AT = 12;                    // seconds after the start when the town begins to replace the village
+var houses = [], CITY_AT = 27, TOWN_AT = 12;                    // seconds after the start when the town begins to replace the village
+// city windows: some stay dark, some light up warm or cool white in the evening; red warning lights blink on the tallest roofs
+var glassDark = mat(0x222e3a, GLASS);
+var glassWarm = mat(0x26323d, GLASS, { emissive: 0xffc873, emissiveIntensity: 0 });
+var glassCool = mat(0x243140, GLASS, { emissive: 0xcfe2ff, emissiveIntensity: 0 });
+var beacon = new MeshLambertMaterial({ color: 0x8c1f1a, emissive: 0xff2a1a, emissiveIntensity: 0 });
+var cityGround = mat(0x96958f, STONE, { transparent: true, opacity: 0, depthWrite: false });
 var lanternGlow = new MeshLambertMaterial({ color: 0xc9281c, emissive: 0xff3a1c, emissiveIntensity: .1 });
 var haloGlow = (function () {                        // soft light around each lantern at night
   var cv = document.createElement("canvas"); cv.width = cv.height = 64;
@@ -258,13 +359,19 @@ function bake(group) {
     var geo = new BufferGeometry();
     geo.setAttribute("position", new Float32BufferAttribute(list.pos, 3));
     geo.setAttribute("normal", new Float32BufferAttribute(list.nor, 3));
-    group.add(new Mesh(geo, material));
+    var mesh = new Mesh(geo, material); mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
   });
 }
-var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, emissiveIntensity: .15 });
+var windowGlow = mat(0x35404a, GLASS, { emissive: 0xffbe55, emissiveIntensity: .15 });
+var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, emissiveIntensity: 0 });      // shoji paper
 (function buildVillage() {
-  var walls = [0xd9c9a5, 0x9a7351, 0xc7ab80].map(flat), roofs = [0x4c5566, 0x8f7444, 0x6b4a3c].map(flat);
-  var wood = flat(0x4a3322), glow = windowGlow, stone = flat(0x8f8b84);
+  var walls = [mat(0xd9ccb0, PLASTER), mat(0x8a6a4c, WOOD), mat(0x6f553f, WOOD)], roofs = [mat(0x59606c, TILE, SHEEN), mat(0xa08a5c, THATCH), mat(0x86724f, THATCH)];
+  var leaves = [mat(0x4f7a3a, LEAF), mat(0x67863f, LEAF)], pot = mat(0x8a5a42, STONE);
+  function bush(g, x, y, z, r, seed) {                  // a few overlapping clumps
+    for (var i = 0; i < 4; i++) part(g, new IcosahedronGeometry(r * (.6 + .4 * hash(i, seed)), 1), leaves[seed % 2], x + (hash(i, seed + 1) - .5) * r * 1.3, y + r * .45 + hash(i, seed + 2) * r * .5, z + (hash(i, seed + 3) - .5) * r * 1.6);
+  }
+  var wood = mat(0x5a4230, WOOD), glow = windowGlow, stone = mat(0x8f8b84, STONE);
   function part(group, geometry, material, x, y, z) {
     var m = new Mesh(geometry, material); m.position.set(x, y, z); group.add(m); return m;
   }
@@ -288,10 +395,21 @@ var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, 
     for (k = 0; k < 4; k++) part(g, new BoxGeometry(.4, h, .4), wood, d / 2, .7 + h / 2, -len / 2 + .2 + k * (len - .4) / 3);    // posts
     part(g, new BoxGeometry(.25, h * .68, 2), wood, d / 2 + .05, .7 + h * .34, 0);        // door
     [-1, 1].forEach(function (sd) {
-      part(g, new BoxGeometry(.2, 1.9, 2.1), glow, d / 2 + .05, .7 + h * .56, sd * len * .32);                                   // paper windows
+      part(g, new BoxGeometry(.2, 1.9, 2.1), paperGlow, d / 2 + .05, .7 + h * .56, sd * len * .32);                                   // paper windows
       part(g, new BoxGeometry(.3, 1.9, .15), wood, d / 2 + .08, .7 + h * .56, sd * len * .32);
-      part(g, new BoxGeometry(1.8, 1.7, .2), glow, 0, .7 + h * .55, sd * (len / 2 + .05));
+      part(g, new BoxGeometry(1.8, 1.7, .2), paperGlow, 0, .7 + h * .55, sd * (len / 2 + .05));
     });
+    [-1, 1].forEach(function (sd) {                                                       // paper-window lattice
+      for (k = -1; k <= 1; k++) part(g, new BoxGeometry(.28, .1, 2.1), wood, d / 2 + .08, .7 + h * .56 + k * .5, sd * len * .32);
+      part(g, new BoxGeometry(.34, 2.2, .16), wood, d / 2 + .08, .7 + h * .56, sd * len * .32 - 1.1);
+      part(g, new BoxGeometry(.34, 2.2, .16), wood, d / 2 + .08, .7 + h * .56, sd * len * .32 + 1.1);
+    });
+    part(g, new BoxGeometry(2, .3, len * .92), wood, d / 2 + 1.2, .85, 0);                // veranda with its own small roof
+    part(g, new BoxGeometry(3, .35, len + .6), roof, d / 2 + 1.2, .7 + h * .86, 0).rotation.z = -.3;
+    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.26, h * .8, .26), wood, d / 2 + 2.1, .4 + h * .4, (k / 3 - .5) * len * .9);
+    part(g, new BoxGeometry(1.1, .4, 1.6), stone, d / 2 + 2.9, .2, 0);                    // stepping stone
+    bush(g, d / 2 + 2.6, 0, len * .42, 1, Math.floor(seed * 3 + 1)); bush(g, d / 2 + 2.4, 0, -len * .45, .8, Math.floor(seed * 3 + 2));
+    bush(g, -d * .2, 0, len / 2 + 1.6, 1.3, Math.floor(seed * 3 + 3)); bush(g, d * .3, 0, -len / 2 - 1.5, 1.1, Math.floor(seed * 3 + 4));
     if (hash(seed, 7) < .5) part(g, new BoxGeometry(1, 2.6, 1), stone, -d / 4, .7 + h + rise * .75, len * .22);                  // chimney
     g.position.set(x, 0, z);
     g.rotation.y = (x > 0 ? Math.PI : 0) + (hash(seed, 8) - .5) * .22;
@@ -300,11 +418,56 @@ var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, 
   // register a finished building; it rises at `delay` seconds and, if `until` is set later, sinks again at that time
   function raise(g, delay) {
     bake(g); g.scale.y = .001; g.visible = false; scene.add(g);
-    var entry = { group: g, delay: delay, until: Infinity };
+    var entry = { group: g, delay: delay, until: Infinity, rise: 1.4 };
     houses.push(entry); return entry;
   }
+  // a concrete block, front facing +x: punched windows, ribbon windows or balconies, with the usual rooftop clutter
+  var concrete = [0xdedad0, 0xc6c8c9, 0xe6decd, 0xb8aa9b, 0xbfcad2, 0xc79c84].map(function (c) { return mat(c, CONCRETE); }), trim = mat(0x8d8e8e, STONE), tank = flat(0xb9c4c6);
+  function tower(sd, frontX, z, seed, delay, floors, len, d) {
+    var g = new Group(), storey = 3.3, base = 4.4, H = base + floors * storey, near = sd < 0 ? 1 : -1;       // near: the end wall that faces the viewer
+    var wall = concrete[Math.floor(hash(seed, 1) * 6)], style = Math.floor(hash(seed, 2) * 3), fl, k;
+    part(g, new BoxGeometry(d, H, len), wall, 0, H / 2, 0);
+    function pane(w, h, x, y, zz, endWall, id) {
+      var lit = hash(id, seed), geo = new PlaneGeometry(w, h).rotateY((hash(id, seed + 1) - .5) * .02).rotateX((hash(id, seed + 2) - .5) * .02);     // no two panes hang exactly alike
+      geo.rotateY(endWall ? (near > 0 ? 0 : Math.PI) : Math.PI / 2);
+      part(g, geo, lit < .36 ? glassWarm : lit < .54 ? glassCool : glassDark, x, y, zz);
+    }
+    var bays = Math.round(len / 2.9), ends = Math.round(d / 3.2), wide = style === 1 ? .92 : .62, tall = style === 1 ? 1.7 : 1.9;
+    for (fl = 0; fl < floors; fl++) {
+      var y = base + (fl + .52) * storey;
+      for (k = 0; k < bays; k++) pane(len / bays * wide, tall, d / 2 + .08, y, ((k + .5) / bays - .5) * (len - .8), false, fl * 40 + k);
+      for (k = 0; k < ends; k++) pane(d / ends * wide, tall, ((k + .5) / ends - .5) * (d - .8), y, near * (len / 2 + .08), true, fl * 40 + 20 + k);
+      if (style !== 1) {                                                                                                       // window sills and lintels
+        for (k = 0; k < bays; k++) part(g, new BoxGeometry(.4, .16, len / bays * .72), trim, d / 2 + .15, y - 1.02, ((k + .5) / bays - .5) * (len - .8));
+        for (k = 0; k < ends; k++) part(g, new BoxGeometry(d / ends * .72, .16, .4), trim, ((k + .5) / ends - .5) * (d - .8), y - 1.02, near * (len / 2 + .15));
+      }
+      if (hash(fl, seed + 5) < .45) part(g, new BoxGeometry(1.3, .9, .7), tank, (hash(fl, seed + 6) - .5) * d * .7, y - 1.5, near * (len / 2 + .35));       // wall air conditioner
+      if (style === 1) part(g, new BoxGeometry(d + .5, .35, len + .5), trim, 0, base + fl * storey, 0);                         // floor bands
+      if (style === 2) {                                                                                                       // balconies
+        part(g, new BoxGeometry(1.5, .25, len - .6), trim, d / 2 + .75, base + fl * storey + .1, 0);
+        part(g, new BoxGeometry(.15, .9, len - .6), wall, d / 2 + 1.45, base + fl * storey + .6, 0);
+      }
+    }
+    part(g, new BoxGeometry(.2, 2.8, len - 2), glow, d / 2 + .05, 1.9, 0);                                                      // ground-floor shop
+    part(g, new BoxGeometry(1.4, .3, len - 1), trim, d / 2 + .7, 3.7, 0);
+    part(g, new CylinderGeometry(.14, .14, H, 6), trim, d / 2 - .7, H / 2, near * (len / 2 + .2));                              // drainpipe
+    part(g, new BoxGeometry(d + .5, 1, len + .5), trim, 0, H + .1, 0);                                                          // parapet
+    part(g, new BoxGeometry(d * .4, 3, len * .3), wall, -d * .15, H + 2, len * .2);                                             // stair house
+    part(g, new CylinderGeometry(1.5, 1.5, 2.6, 12), tank, d * .15, H + 3.1, -len * .22);                                       // water tank on a stand
+    part(g, new BoxGeometry(2.2, 1.4, 2.2), trim, d * .15, H + 1.2, -len * .22);
+    for (k = 0; k < 3; k++) part(g, new BoxGeometry(1.1, 1, 1.5), tank, d * .32, H + 1.1, len * (.08 + k * .13));                // air conditioners
+    if (floors > 12) {
+      part(g, new CylinderGeometry(.12, .2, 9, 6), trim, -d * .15, H + 7.5, len * .2);
+      part(g, new SphereGeometry(.55, 8, 6), beacon, -d * .15, H + 12.2, len * .2);
+    }
+    g.position.set(sd * (frontX + d / 2), 0, z);
+    g.rotation.y = sd > 0 ? Math.PI : 0;
+    var entry = raise(g, delay); entry.rise = 2.4;
+    return entry;
+  }
   // a two-storey shophouse, front facing +x: open lit shop below, lattice windows above, lanterns under the eave
-  var plaster = [0xe6dcc4, 0xb98d62, 0xd2c3a2, 0x8a6546].map(flat), tiles = [0x3f4856, 0x4d5563, 0x59463c].map(flat);
+  var plaster = [mat(0xe4dbc6, PLASTER), mat(0x9a7452, WOOD), mat(0xcdbf9f, PLASTER), mat(0x75563d, WOOD)];
+  var tiles = [0x4b525d, 0x585f6a, 0x66564b].map(function (c) { return mat(c, TILE, SHEEN); });
   var cloths = [0x2f4a7c, 0x8c2f2b, 0x3c6650, 0x6a3f6e].map(flat), cream = flat(0xf1e8d2);
   function shophouse(sd, z, seed, delay) {
     var g = new Group(), d = 11, len = 15 + hash(seed, 1) * 4, h1 = 5.4, h2 = 4 + hash(seed, 2) * 1.6, rise = 3 + hash(seed, 3) * 1.2, k;
@@ -334,6 +497,11 @@ var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, 
       part(g, new BoxGeometry(2.4, 1.9, .2), glow, 1, h1 + h2 * .6, s2 * (len / 2 + .05));
       part(g, new BoxGeometry(.2, 1.9, .3), wood, 1, h1 + h2 * .6, s2 * (len / 2 + .08));
     });
+    [-1, 1].forEach(function (s2) { part(g, new BoxGeometry(1.5, 1.3, .5), roof, 0, top + rise + .6, s2 * (len / 2 + .9)); });     // ridge-end tiles
+    for (k = 0; k < 3; k++) {                                                                                    // potted plants by the door
+      var pz = -len * .46 + k * 1.3;
+      part(g, new CylinderGeometry(.42, .3, .8, 8), pot, front + 1.2, .9, pz); bush(g, front + 1.2, 1.2, pz, .5, Math.floor(seed * 5 + k));
+    }
     var side = hash(seed, 7) < .5 ? -1 : 1;                                                                      // hanging sign
     part(g, new BoxGeometry(1.7, 3.8, .35), cloth, front + 1.2, h1 + 3.2, side * (len / 2 - .6));
     part(g, new BoxGeometry(1.1, 3.1, .42), cream, front + 1.2, h1 + 3.2, side * (len / 2 - .6));
@@ -353,12 +521,22 @@ var windowGlow = new MeshLambertMaterial({ color: 0x35404f, emissive: 0xffbe55, 
     for (i = 0, z = -74; z > -470; i++, z -= 26 + hash(i, side + 30) * 16)                // houses by the road
     {
       var old = house(sd * (28 + hash(i, side + 40) * 7), z, i * 2 + side);
-      if (hash(i, side + 70) > .8) continue;                                              // a few old houses stay
+      if (hash(i, side + 70) > .8) {                                                      // a few old houses stay until the city comes
+        old.until = CITY_AT + (-z - 60) / 45;
+        tower(sd, 18.4, z, 600 + i * 2 + side, old.until + .8, 6 + Math.floor(hash(i, side + 90) * 3), 14, 13);
+        continue;
+      }
       old.until = TOWN_AT + (-z - 60) / 45 + hash(i, side + 80) * 1.5;                     // the rest make way for shops
       shophouse(sd, z, 300 + i * 2 + side, old.until + .8);
     }
     for (i = 0; i < 9; i++)                                                               // scattered farmhouses behind
-      house(sd * (55 + hash(i, side + 50) * 90), -120 - i * 44 - hash(i, side + 60) * 20, 100 + i * 2 + side);
+      house(sd * (55 + hash(i, side + 50) * 90), -120 - i * 44 - hash(i, side + 60) * 20, 100 + i * 2 + side).until = CITY_AT + hash(i, side + 65);
+    [[36, 6, 4, 34], [62, 9, 6, 39], [94, 11, 8, 46]].forEach(function (row, r) {          // front edge, fewest floors, extra floors, spacing
+      for (i = 0, z = -92 - r * 14; z > -440; i++, z -= row[3] * (.85 + .3 * hash(i, side + 200 + r)))
+        tower(sd, row[0] + hash(i, side + 210 + r) * 5, z, 700 + r * 100 + i * 2 + side, CITY_AT + 1.5 + r * 1.2 + (-z - 90) / 45 + hash(i, side + 220 + r) * 2,
+          row[1] + Math.floor(hash(i, side + 230 + r) * (row[2] + 1)), 17 + hash(i, side + 240 + r) * 9, 15 + hash(i, side + 250 + r) * 5);
+    });
+    slab(sd * WALK, sd * 175, NEAR_Z, -470, .1, cityGround);                              // paving fades in over the grass
   });
 })();
 
@@ -524,7 +702,7 @@ var PAL = {
   light: keys(0x8fa8e0, 0xffc08a, 0xfff1d6, 0xff9a5c), ambient: keys(0x5a6cae, 0xc9b6d8, 0xdff0ff, 0xc3a0c0),
   sun: keys(0xffb36b, 0xffb36b, 0xfff4c1, 0xff8c4a), mist: keys(0x5a6a9c, 0xffe0d0, 0xffffff, 0xffc4a8)
 };
-var LEVEL = { sun: [.7, 1.7, 2.5, 1.8], ambient: [.75, 1.2, 1.7, 1.2] };
+var LEVEL = { sun: [.8, 2.2, 3, 2.3], ambient: [.75, 1.75, 2.5, 1.7] };
 var tmp = {};
 function at(name, tod) {                             // colour between the two nearest keyframes
   var p = tod * 4, i = Math.min(3, Math.floor(p)), f = p - i;
@@ -534,6 +712,7 @@ function level(name, tod) {
   var p = tod * 4, i = Math.min(3, Math.floor(p)), k = LEVEL[name];
   return k[i] + (k[(i + 1) % 4] - k[i]) * smooth(0, 1, p - i);
 }
+var moonTint = new Color(0xcdd9ff);
 function setTime(tod) {
   var night = smooth(.35, .8, (Math.cos(tod * Math.PI * 2) + 1) / 2);
   document.body.style.background = "linear-gradient(#" + at("skyTop", tod).getHexString() + ", #" + at("skyMid", tod).getHexString() +
@@ -548,10 +727,15 @@ function setTime(tod) {
   body.position.fromArray(skyPoint(sx, sy, 5000));
   sunDisc.material.color.copy(at("sun", tod));
   sun.color.copy(at("light", tod));
-  sun.intensity = level("sun", tod) * (.35 + .65 * smooth(0, .15, Math.sin(Math.PI * k)));      // soft hand-over at the horizon
-  sun.position.set((sx - 800) / 550, .25 + .6 * Math.sin(Math.PI * k), .3);
+  sun.intensity = level("sun", tod) * smooth(0, .22, Math.sin(Math.PI * k));      // fades out at the horizon, where sun and moon swap
+  // light comes from the side and height where the sun (or moon) is drawn, slightly from behind the scene: shadows lean toward the viewer
+  sun.position.set((sx - 800) / 550, .22 + .75 * Math.sin(Math.PI * k), -.32).normalize().multiplyScalar(550).add(sun.target.position);
+  mirror.sunDir.value.set((sx - 800) / REF.focal, (592 - sy) / REF.focal, -1).normalize();      // reflections use its exact place in the sky
+  mirror.sunTint.value.copy(day ? at("sun", tod) : moonTint); mirror.sunPower.value = (day ? 1 : .3) * smooth(0, .12, Math.sin(Math.PI * k));
+  mirror.skyTop.value.copy(at("skyTop", tod)); mirror.skyMid.value.copy(at("skyMid", tod)); mirror.skyLow.value.copy(at("skyLow", tod));
   stars.material.uniforms.fade.value = smooth(.55, .9, (Math.cos(tod * Math.PI * 2) + 1) / 2);
-  windowGlow.emissiveIntensity = .1 + 1.1 * night;
+  windowGlow.emissiveIntensity = .08 + 1.1 * night; paperGlow.emissiveIntensity = .95 * night;
+  glassWarm.emissiveIntensity = .95 * night; glassCool.emissiveIntensity = .8 * night;
   lanternGlow.emissiveIntensity = .1 + 1.3 * night; haloGlow.opacity = .75 * night;
   mists.forEach(function (m) { m.material.uniforms.tint.value.copy(at("mist", tod)); });
   slider.value = Math.round(tod * 1000);
@@ -561,33 +745,53 @@ function setTime(tod) {
 var DAY_SECONDS = 30;
 var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 var slider = document.getElementById("tod"), playBtn = document.getElementById("play");
-var tod = .5, paused = still, start = performance.now(), last = start;
-function setPaused(v) { paused = v; playBtn.textContent = v ? "Play" : "Pause"; }
-var pinnedAge = null;
+var tod = .5, paused = still, last = performance.now();
+var held = false, age = still ? 1e9 : 0;                  // age: seconds of growth; held: growth is paused too
+var SPEEDS = [1, 2, 4, 8], speed = 1, speedBtn = document.getElementById("speed");
+function nextSpeed() {                                     // fast forward: day and growth together
+  speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
+  speedBtn.textContent = "\u25B6\u25B6 " + speed + "\u00D7";
+  speedBtn.classList.toggle("on", speed > 1);
+  if (paused && speed > 1) setPaused(false);
+}
+function setPaused(v, growthToo) { paused = v; if (growthToo || !v) held = v; playBtn.textContent = v ? "Play" : "Pause"; }
+var shadowKey = "", frames = 0;
 function clamp01(v) { return Math.min(1, Math.max(0, v)); }
 function tick(now) {
   var dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now;
-  if (!paused) tod = (tod + dt / DAY_SECONDS) % 1;
-  var t = pinnedAge !== null ? pinnedAge : still ? 1e9 : (now - start) / 1000;
+  if (!paused) tod = (tod + dt * speed / DAY_SECONDS) % 1;
+  if (!held) age += dt * speed;
+  var t = age;
   houses.forEach(function (h) {
-    var p = clamp01((t - h.delay) / 1.4), gone = clamp01((t - h.until) / .9);
+    var p = clamp01((t - h.delay) / h.rise), gone = clamp01((t - h.until) / .9);
     h.group.visible = p > 0 && gone < 1; h.group.scale.y = Math.max(.001, (1 - Math.pow(1 - p, 3)) * (1 - gone * gone));
   });
+  var key = tod + "/" + Math.min(t, 60);                     // redraw shadows only while something moves, and then on every third frame
+  if (key !== shadowKey && frames++ % 3 === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = true; }
+  cityGround.opacity = smooth(CITY_AT, CITY_AT + 5, t);
   setTime(tod);
+  beacon.emissiveIntensity = stars.material.uniforms.fade.value * (still ? 1 : .15 + 1.6 * smooth(.2, .8, Math.sin(now / 480)));
   mistTime.value = still ? 0 : now / 1000;
   stars.material.uniforms.time.value = still ? 0 : now / 1000;     // keeps twinkling while the day is paused
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
-function replay() { pinnedAge = null; start = performance.now(); }
+function replay() { if (!still) { age = 0; held = false; } }
 slider.addEventListener("input", function () { setPaused(true); tod = slider.value / 1000 % 1; });
-playBtn.addEventListener("click", function () { setPaused(!paused); });
+playBtn.addEventListener("click", function () { setPaused(!paused, true); });
+speedBtn.addEventListener("click", nextSpeed);
 window.addEventListener("keydown", function (e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === "KeyR") replay();
-  else if (e.code === "Space" && e.target !== playBtn) { e.preventDefault(); setPaused(!paused); }
+  else if (e.code === "KeyF" && !e.repeat) nextSpeed();
+  else if (e.code === "Space" && e.target.tagName !== "BUTTON") { e.preventDefault(); setPaused(!paused, true); }
 });
 renderer.domElement.addEventListener("click", replay);
-window.__fuji3d = { pin: function (v, age) { setPaused(true); tod = v % 1; pinnedAge = age === undefined ? null : age; } };   // test hook: freeze time of day and growth (seconds)
+scene.traverse(function (o) {                             // everything solid takes shadows; the gate and kerbs also cast them
+  if (!o.isMesh || !o.material.isMeshLambertMaterial && !o.material.isMeshPhongMaterial) return;
+  o.receiveShadow = true;
+  if (o.geometry.type !== "BufferGeometry" && o.geometry.type !== "PlaneGeometry") o.castShadow = true;
+});
+window.__fuji3d = { pin: function (v, seconds) { setPaused(true); tod = v % 1; if (seconds !== undefined) { age = seconds; held = true; } } };   // test hook: freeze time of day and growth (seconds)
 setPaused(paused);
 requestAnimationFrame(tick);
