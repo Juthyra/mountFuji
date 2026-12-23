@@ -31,6 +31,7 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Added — one clock** (`prototype3d/clock.js`) for time of day, season and growth. Growth now takes 3 minutes (was about 50 s), a day 30 s, a year 80 s; seasons are counted but not drawn yet.
 - **Changed — controls as in the 2D version:** press and hold the scene (or Shift) for 8x; a click no longer restarts, there is a Restart button (and R).
 - **Added — step 9: traffic** (`prototype3d/driving.js` rules, `prototype3d/vehicles.js` drawing): sedans, hatchbacks, SUVs, kei cars, taxis and buses that follow each other, brake lights, headlights at night, and traffic lights. People start crossing only on the walk signal; bicycles stop at red.
+- **Changed — realistic cars** (`prototype3d/carBody.js`): curved bodies with wheel arches, wrap-around lamps, see-through windows with seats and a driver, turning alloy wheels, paint that mirrors the sky, everyday colours, yellow plates on kei cars. The nose dips when braking and cars drift slightly within their lane.
 - **Fixed — two people could come out of the same door at the same moment** and overlap.
 - **Added — `npm run test:3d`** (also a CI job, `proto3d`): every era draws, clock timing, controls, and ten simulated minutes of traffic, people and bicycles with every safety counter at 0.
 - Known limits: at 1600x900 on a retina screen (M1) the automatic quality settles on the third of four levels; it did so before traffic too.

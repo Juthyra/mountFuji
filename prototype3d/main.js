@@ -197,7 +197,7 @@ var groves = [];
 plant(groves, 0x477a42, 71);
 
 // ---- surfaces: every wall, roof and window is textured by the shader from its position (no image files) ----
-var PLASTER = 1, CONCRETE = 2, WOOD = 3, TILE = 4, THATCH = 5, ASPHALT = 6, STONE = 7, GLASS = 8, LEAF = 9, PAVERS = 10, KERB = 11, TACTILE = 12, PAINT = 13, YARD = 14, DIRT = 15;
+var PLASTER = 1, CONCRETE = 2, WOOD = 3, TILE = 4, THATCH = 5, ASPHALT = 6, STONE = 7, GLASS = 8, LEAF = 9, PAVERS = 10, KERB = 11, TACTILE = 12, PAINT = 13, YARD = 14, DIRT = 15, CARPAINT = 16;
 // what the glass mirrors: the sky colours of the moment, and the sun or moon exactly where it is drawn
 var mirror = { sunDir: { value: new Vector3(0, 1, 0) }, sunTint: { value: new Color() }, sunPower: { value: 1 },
   skyTop: { value: new Color() }, skyMid: { value: new Color() }, skyLow: { value: new Color() }, trodden: { value: 0 } };       // trodden: 0 village track, 1 busy town street
@@ -312,6 +312,15 @@ var MIRROR_GLSL = [
   "  vec3 glare = sunTint * sunPower * (4.0 * smoothstep(.9965, .9992, aim) + .9 * pow(aim, 220.0) + .28 * pow(aim, 26.0));",
   "  float fresnel = .3 + .6 * pow(1.0 - max(0.0, dot(-eye, gn)), 3.0);",
   "  outgoingLight = mix(outgoingLight - totalEmissiveRadiance, sky, fresnel) + totalEmissiveRadiance + glare * (.35 + fresnel);",
+  "}",
+  "#endif",
+  "#if KIND == 16",                                                                                // car paint: a clear coat that mirrors the sky, the street opposite and the sun
+  "{",
+  "  vec3 eye = normalize(vViewPosition), d = reflect(-eye, normal);",
+  "  vec3 sky = mix(skyLow, skyMid, smoothstep(0.0, .3, d.y)); sky = mix(sky, skyTop, smoothstep(.3, .9, d.y));",
+  "  sky = mix(sky * .3, sky, smoothstep(.02, .3, d.y));",
+  "  float aim = max(0.0, dot(d, sunDir)), fresnel = .05 + .6 * pow(1.0 - max(0.0, dot(eye, normal)), 4.0);",
+  "  outgoingLight = mix(outgoingLight, sky, fresnel) + sunTint * sunPower * (.5 * pow(aim, 300.0) + .1 * pow(aim, 30.0));",
   "}",
   "#endif"
 ].join("\n");
@@ -1199,7 +1208,7 @@ function nextSpeed() {                                     // fast forward: day 
 function setPaused(v, growthToo) { paused = v; if (growthToo || !v) held = v; playBtn.textContent = v ? "Play" : "Pause"; }
 var shadowKey = "", frames = 0;
 function clamp01(v) { return Math.min(1, Math.max(0, v)); }
-var vehicles = createVehicles({ scene: scene, houses: houses, bake: bake, hash: hash, cityAt: CITY_AT, glowMap: glowMap, glass: mat(0x1b242c, GLASS), peopleOnRoad: function () { return people.onRoad(); } });
+var vehicles = createVehicles({ scene: scene, houses: houses, bake: bake, hash: hash, cityAt: CITY_AT, glowMap: glowMap, glass: mat(0x1b242c, GLASS), carGlass: mat(0x141b20, GLASS, { transparent: true, opacity: .62 }), paint: mat(0xffffff, CARPAINT, { specular: 0x777777, shininess: 90 }), peopleOnRoad: function () { return people.onRoad(); } });
 var doors = createDoors({ scene: scene, houses: houses, smooth: smooth, bake: bake, wood: mat(0x6b4c33, WOOD), darkWood: mat(0x46301f, WOOD), metal: mat(0x8d9296, STONE, { specular: 0x666666, shininess: 40 }), paper: paperGlow, glass: windowGlow });
 var people = createPeople({ scene: scene, houses: houses, hash: hash, ways: WAYS, townAt: TOWN_AT, cityAt: CITY_AT, paveFront: function () { return paveFront; },
   doors: function () { return doors.list; }, stepDoors: doors.step, mayWalk: vehicles.driving.mayWalk, bicycleRoom: vehicles.driving.bicycleRoom });
