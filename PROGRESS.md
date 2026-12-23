@@ -21,7 +21,10 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Added — step 6: the city.** From about 27 seconds, concrete blocks rise behind and between the shops: three facade styles, rooftop tanks and aerials, windows that light up at night.
 - **Changed — realism pass.** Shader-textured plaster, wood, tile, thatch, concrete and asphalt; verandas, plants, sills and pipes; shadows from the sun's side; glass mirrors the sky and the sun or moon where it is drawn.
 - **Added — fast forward:** 1x, 2x, 4x, 8x (button or F) for the day and the growth together. Pause now stops both.
-- **Next:** neon and signs, cars, one step at a time. Decide after that whether to move the whole app to 3D.
+- **Added — step 7: neon.** From about 45 seconds, projecting signs (weathered lightboxes and neon tubes in metal frames, sunlit by day, lit from inside at night) with real words, wooden shop boards, and the red Kabukicho gate (the torii stays behind it); they light up and colour the street at night, one circuit flickers. Uses the embedded "FujiKanji" font (`prototype3d/font.css`, a copy: keep it in step with `src/style.css`).
+- **Changed — pavement:** paving blocks, kerb stones, guidance blocks, gutters, railings, manhole covers, dropped kerbs at the crossing, bicycle lanes. `WAYS` in `prototype3d/main.js` lists the strips kept free for people and bicycles, `groundHeight(x, z)` the surface under them.
+- **Changed — the road grows too:** a sandy dirt road with cart ruts in the village, wider and more trodden in the town; paving, railings and markings roll out from near to far when the tall buildings rise. `WAYS.height` gives the right surface at every stage.
+- **Next:** street lamps, people, cars, one step at a time. Decide after that whether to move the whole app to 3D.
 
 
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)

@@ -2,7 +2,7 @@
    The framing copies the 2D version's 1600x900 picture: horizon at y=592, summit at y=208, cropped like "slice". */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Mesh, MeshLambertMaterial, BufferGeometry, Float32BufferAttribute,
-  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, MeshPhongMaterial, PCFShadowMap, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
+  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, Plane, MeshPhongMaterial, PCFShadowMap, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ShapeGeometry, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
 
@@ -28,7 +28,7 @@ sun.castShadow = true;
 sun.shadow.mapSize.set(4096, 4096); sun.shadow.bias = -.0006; sun.shadow.normalBias = .25;
 sun.shadow.camera.left = sun.shadow.camera.bottom = -240; sun.shadow.camera.right = sun.shadow.camera.top = 240;
 sun.shadow.camera.near = 50; sun.shadow.camera.far = 1100;
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = PCFShadowMap; renderer.shadowMap.autoUpdate = false;
+renderer.localClippingEnabled = true; renderer.shadowMap.enabled = true; renderer.shadowMap.type = PCFShadowMap; renderer.shadowMap.autoUpdate = false;
 
 // repeatable value noise in 0..1, so the landscape looks the same on every visit
 function hash(i, j) { var v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); }
@@ -193,13 +193,13 @@ var groves = [];
 plant(groves, 0x477a42, 71);
 
 // ---- surfaces: every wall, roof and window is textured by the shader from its position (no image files) ----
-var PLASTER = 1, CONCRETE = 2, WOOD = 3, TILE = 4, THATCH = 5, ASPHALT = 6, STONE = 7, GLASS = 8, LEAF = 9;
+var PLASTER = 1, CONCRETE = 2, WOOD = 3, TILE = 4, THATCH = 5, ASPHALT = 6, STONE = 7, GLASS = 8, LEAF = 9, PAVERS = 10, KERB = 11, TACTILE = 12, PAINT = 13, YARD = 14, DIRT = 15;
 // what the glass mirrors: the sky colours of the moment, and the sun or moon exactly where it is drawn
 var mirror = { sunDir: { value: new Vector3(0, 1, 0) }, sunTint: { value: new Color() }, sunPower: { value: 1 },
-  skyTop: { value: new Color() }, skyMid: { value: new Color() }, skyLow: { value: new Color() } };
+  skyTop: { value: new Color() }, skyMid: { value: new Color() }, skyLow: { value: new Color() }, trodden: { value: 0 } };       // trodden: 0 village track, 1 busy town street
 var SURFACE_GLSL = [
   "varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec2 vS;",
-  "uniform vec3 sunDir, sunTint, skyTop, skyMid, skyLow; uniform float sunPower;",
+  "uniform vec3 sunDir, sunTint, skyTop, skyMid, skyLow; uniform float sunPower, trodden;",
   "float h2(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }",
   "float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
   "  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }",
@@ -235,13 +235,62 @@ var PATTERN_GLSL = [
   "  #endif",
   "  #if KIND == 6",                                                                             // asphalt: patches, grit, worn wheel tracks
   "    k = .78 + .36 * f2(vW.xz * vec2(.16, .05)) + (n2(vW.xz * 4.0) - .5) * .3 * near;",
-  "    k *= 1.0 + .1 * (1.0 - smoothstep(.4, 1.5, abs(abs(abs(vW.x) - 5.8) - 1.9)));",
+  "    k *= 1.0 + .1 * (1.0 - smoothstep(.4, 1.5, abs(abs(abs(vW.x) - 4.4) - 1.5)));",
   "  #endif",
   "  #if KIND == 7",
   "    k = .8 + .32 * f2(vW.xz * .23) + (n2(vW.xz * 3.0 + vW.y * 2.0) - .5) * .2 * near;",
   "  #endif",
   "  #if KIND == 9",
   "    k = .55 + .9 * n2(vP.xz * 3.1 + vP.y * 2.3 + s);",
+  "  #endif",
+  "  float px = max(fwidth(vW.x), fwidth(vW.z)), side = abs(vW.x);",                           // size of a pixel on the ground: joints fade out instead of flickering
+  "  #if KIND == 10",                                                                            // paving blocks in running bond, no two alike
+  "    vec2 bs = vec2(.62, 1.24), q = vW.xz / bs; q.y += .5 * mod(floor(q.x), 2.0);",
+  "    vec2 cell = floor(q), e = min(fract(q), 1.0 - fract(q)) * bs; float d = min(e.x, e.y), seen = clamp(.3 / px, 0.0, 1.0);",
+  "    float tone = h2(cell), soil = f2(vW.xz * vec2(.45, .16));",
+  "    k = mix(.93, .74 + .36 * tone, seen);",
+  "    diffuseColor.rgb *= mix(vec3(1.0), mix(vec3(1.06, .98, .9), vec3(.94, 1.0, 1.05), h2(cell + 17.0)), seen);",       // warmer and cooler stones
+  "    if (h2(cell + 41.0) > .965) k *= 1.0 + .2 * seen;",                                       // a newer replacement block here and there
+  "    float edge = smoothstep(16.6, 18.2, side) + (1.0 - smoothstep(12.7, 13.7, side));",       // dirt gathers by the walls and the kerb
+  "    k *= .8 + .36 * soil - .2 * edge * (.4 + soil); k *= 1.0 + .07 * smoothstep(14.4, 15.2, side) * (1.0 - smoothstep(16.6, 17.4, side));",   // worn paler where feet pass
+  "    k *= 1.0 - .22 * near * smoothstep(.8, .9, n2(vW.xz * 2.3));",                            // old spots
+  "    k *= 1.0 + (n2(vW.xz * 9.0) - .5) * .16 * near;",
+  "    float joint = (1.0 - smoothstep(.035, .05 + px, d)) * clamp(.09 / px, 0.0, 1.0);",
+  "    diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(.1, .095, .085), vec3(.07, .11, .035), smoothstep(.5, .75, soil) * clamp(edge, 0.0, 1.0)), joint * .72);",   // sand, and moss at the edges
+  "  #endif",
+  "  #if KIND == 11",                                                                            // kerb stones, 1.9 long
+  "    float kz = vW.z / 1.9, kd = min(fract(kz), 1.0 - fract(kz)) * 1.9;",
+  "    k = .74 + .3 * h2(vec2(floor(kz), step(0.0, vW.x))) + (n2(vec2(vW.z * 3.0, vW.y * 6.0)) - .5) * .3 * near;",
+  "    k *= mix(.6, 1.0, smoothstep(.14, .46, vW.y)); k *= 1.0 - .55 * (1.0 - smoothstep(.03, .05 + px, kd)) * clamp(.1 / px, 0.0, 1.0);",
+  "  #endif",
+  "  #if KIND == 12",                                                                            // yellow guidance blocks: bars along the way, dots at the crossing
+  "    vec2 t = fract(vec2((side - 15.3) / .62, vW.z / .62)); float bar = smoothstep(.12, .2, abs(fract(t.x * 4.0) - .5));",
+  "    float dots = 1.0 - smoothstep(.2, .32, length(fract(t * 4.0) - .5)); bool stop = vW.z < -82.0 && vW.z > -105.0;",
+  "    k = .78 + .3 * f2(vW.xz * .8); k *= mix(.95, .72 + .36 * (stop ? dots : 1.0 - bar), clamp(.05 / px, 0.0, 1.0));",
+  "    k *= 1.0 - .4 * (1.0 - smoothstep(.02, .03 + px, min(t.y, 1.0 - t.y) * .62)) * clamp(.06 / px, 0.0, 1.0);",
+  "  #endif",
+  "  #if KIND == 13",                                                                            // road paint, worn through to the asphalt
+  "    float wear = smoothstep(.56, .8, n2(vW.xz * 2.6) * .55 + n2(vW.xz * 7.0) * .2 + f2(vW.xz * .13) * .35);",
+  "    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.11, .12, .135), wear * .75); k = .88 + .16 * f2(vW.xz * .5);",
+  "  #endif",
+  "  #if KIND == 14",                                                                            // poured concrete yard: big bays, stains, hairline cracks
+  "    vec2 b2 = vW.xz / 6.5; vec2 e2 = min(fract(b2), 1.0 - fract(b2)) * 6.5;",
+  "    k = (.76 + .4 * f2(vW.xz * .13)) * (.95 + .1 * h2(floor(b2))) * (1.0 + (n2(vW.xz * 5.0) - .5) * .14 * near);",
+  "    k *= 1.0 - .4 * (1.0 - smoothstep(.04, .07 + px, min(e2.x, e2.y))) * clamp(.12 / px, 0.0, 1.0);",
+  "    k *= 1.0 - .13 * near * (1.0 - smoothstep(.0, .006 + px * .12, abs(f2(vW.xz * .21 + 5.0) - .5)));",
+  "  #endif",
+  "  #if KIND == 15",                                                                            // sandy earth: wheel ruts, pebbles, grass on the crown and along ragged edges
+  "    float bend = (f2(vec2(vW.z * .022, 1.0)) - .5) * 5.0, mx = abs(vW.x - bend);",
+  "    float hw = mix(10.0, 17.8, trodden) + (f2(vec2(vW.z * .06, vW.x > 0.0 ? 3.0 : 8.0)) - .5) * mix(6.0, 2.0, trodden);",
+  "    float edgeA = 1.0 - smoothstep(hw - 2.4, hw + .6, side + (n2(vW.xz * 1.1) - .5) * 2.6);",
+  "    float rut = 1.0 - smoothstep(.25, .95, abs(mx - 2.9) + (n2(vW.xz * vec2(1.6, .5)) - .5) * .5), rim = smoothstep(.7, 1.1, abs(mx - 2.9)) * (1.0 - smoothstep(1.1, 1.7, abs(mx - 2.9)));",
+  "    k = .74 + .46 * f2(vW.xz * vec2(.3, .11)) + (n2(vW.xz * 5.5) - .5) * .26 * near; k *= 1.0 - .27 * rut + .08 * rim;",
+  "    k *= 1.0 - .16 * smoothstep(.55, .75, f2(vW.xz * .09 + 4.0));",                           // damp patches
+  "    vec2 pc = floor(vW.xz / .5), pp = (vec2(h2(pc + 3.0), h2(pc + 8.0)) * .6 + .2 - fract(vW.xz / .5)) * .5; float ps = .05 + .1 * h2(pc + 5.0);",
+  "    float peb = step(.8, h2(pc)) * (1.0 - smoothstep(ps, ps + .03 + px * .5, length(pp))) * clamp(.12 / px, 0.0, 1.0);",
+  "    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.42, .4, .36), peb * .7);",
+  "    float turf = (1.0 - smoothstep(.6, 1.7, mx)) * smoothstep(.42, .62, f2(vW.xz * vec2(.6, .25) + 2.0)) * (1.0 - trodden);",
+  "    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .23, .07), turf * .7); diffuseColor.a *= edgeA;",
   "  #endif",
   "  diffuseColor.rgb *= k;",
   "}"
@@ -283,7 +332,31 @@ function mat(color, kind, extra) {
 var SHEEN = { specular: 0x4a4a4a, shininess: 22 };             // tiles and road catch the light from the sun's side
 
 // ---- the street: road, pavements, markings and the torii gate, on the 2D version's proportions (road half-width, crossing depth)
-var NEAR_Z = -20, END_Z = -760, ROAD = 11.9, WALK = 17.1;
+var NEAR_Z = -20, END_Z = -760, ROAD = 11.9, WALK = 18.3, CROSS = [-84, -103];
+// Room for people and bicycles, used by the next steps. Keep every fixed object out of these strips.
+//   |x| 0.3-8.2 cars | 8.7-11 bicycles, on the road | 11.9-12.6 kerb | 12.6-14.7 posts and railings | 14.85-16.8 people | 17-18.3 plants, benches, doors
+// Traffic keeps left as in Japan: the left side (x < 0) moves away from the viewer, the right side comes toward it.
+var WAYS = { walk: [14.85, 16.8], cycle: [8.7, 11], cross: CROSS, near: NEAR_Z, end: END_Z, height: surfaceHeight };
+// the paving is laid from near to far when the tall buildings arrive: everything nearer than paveFront is paved, beyond it is the old dirt road
+var paveFront = 0, PAVE_SPEED = 48, DIRT_Y = .12;
+var pavedSide = new Plane(new Vector3(0, 0, 1), 0), dirtSide = new Plane(new Vector3(0, 0, -1), 0);
+function clipTo(group, plane) {
+  group.traverse(function (o) { if (o.isMesh) { o.material.clippingPlanes = [plane]; o.material.clipShadows = true; } });
+}
+function surfaceHeight(x, z) { return z > paveFront ? groundHeight(x, z) : DIRT_Y; }
+function layPaving(t) {
+  paveFront = NEAR_Z + 10 - Math.max(0, t - CITY_AT - .8) * PAVE_SPEED;
+  pavedSide.constant = -paveFront; dirtSide.constant = paveFront;
+  pavedStreet.visible = paveFront < NEAR_Z; dirtStreet.visible = paveFront > END_Z;
+  mirror.trodden.value = smooth(TOWN_AT, TOWN_AT + 9, t);
+}
+// height of the finished surface under (x, z): the pavement dips to the road at the crossing, for wheels
+function groundHeight(x, z) {
+  var a = Math.abs(x);
+  if (a < ROAD) return .15;
+  var dip = smooth(-80.5, -84, z) * (1 - smooth(-103, -106.5, z));
+  return .46 - .27 * dip * (1 - smooth(12.6, 14.7, a));
+}
 function flat(color) { return new MeshLambertMaterial({ color: color }); }
 function slab(x0, x1, z0, z1, y, material) {                 // a flat rectangle lying on the ground
   var m = new Mesh(new PlaneGeometry(Math.abs(x1 - x0), Math.abs(z0 - z1)), material);
@@ -293,17 +366,116 @@ function slab(x0, x1, z0, z1, y, material) {                 // a flat rectangle
 function box(w, h, d, x, y, z, material) {
   var m = new Mesh(new BoxGeometry(w, h, d), material); m.position.set(x, y, z); scene.add(m); return m;
 }
+var pavedStreet = new Group(), dirtStreet = new Group();
 (function buildStreet() {
-  var asphalt = mat(0x5c6066, ASPHALT, { specular: 0x3a3a3a, shininess: 14 }), paint = flat(0xf1ead0), kerb = flat(0xd9d8d2), paving = [mat(0xb4b1a9, STONE), mat(0xa6a39c, STONE)], i, z;
+  var already = scene.children.length;
+  var asphalt = mat(0x5c6066, ASPHALT, { specular: 0x3a3a3a, shininess: 14 }), pavers = mat(0xb9b0a2, PAVERS, { specular: 0x1c1c1c, shininess: 12 });
+  var white = mat(0xe9e5d8, PAINT), blue = mat(0x2f74c4, PAINT), kerb = mat(0xb9b7b0, KERB), yellow = mat(0xcfa23a, TACTILE), gutter = mat(0x9a9a96, STONE);
+  var iron = flat(0x3b3d3f), pipe = mat(0xd9dad6, STONE, { specular: 0x555555, shininess: 40 }), marks = new Group(), fence = new Group(), i, z;
+  function mark(geometry, material, x, zz, turn) {           // flat things painted on the road
+    var m = new Mesh(geometry, material); m.rotation.set(-Math.PI / 2, 0, turn || 0); m.position.set(x, .19, zz); marks.add(m);
+  }
+  function strip(x0, x1, z0, z1, material) { mark(new PlaneGeometry(Math.abs(x1 - x0), Math.abs(z0 - z1)), material, (x0 + x1) / 2, (z0 + z1) / 2); }
+  function ground(x0, x1, z0, z1, cols, rows, lift, material) {      // a piece of pavement that follows groundHeight
+    var geo = new PlaneGeometry(Math.abs(x1 - x0), z0 - z1, cols, rows).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2), p = geo.attributes.position;
+    for (var k = 0; k < p.count; k++) p.setY(k, groundHeight(p.getX(k), p.getZ(k)) + lift);
+    geo.computeVertexNormals(); scene.add(new Mesh(geo, material));
+  }
+  function kerbRun(z0, z1) {
+    [-1, 1].forEach(function (sd) {
+      var geo = new BoxGeometry(.7, 1, z0 - z1).translate(sd * (ROAD + .35), 0, (z0 + z1) / 2), p = geo.attributes.position;
+      for (var k = 0; k < p.count; k++) p.setY(k, p.getY(k) < 0 ? 0 : groundHeight(12.6, p.getZ(k)) + .04);
+      var m = new Mesh(geo, kerb); scene.add(m);
+    });
+  }
   slab(-ROAD, ROAD, NEAR_Z, END_Z, .15, asphalt);
-  [-1, 1].forEach(function (sd) {
-    box(.7, .5, NEAR_Z - END_Z, sd * (ROAD + .35), .25, (NEAR_Z + END_Z) / 2, kerb);
-    for (i = 0, z = NEAR_Z; z > END_Z; i++, z -= 6) slab(sd * (ROAD + .7), sd * WALK, z, z - 5.85, .3, paving[i % 2]);     // paving stones
-    slab(sd * (ROAD - .9), sd * (ROAD - .6), NEAR_Z, END_Z, .3, paint);                                                      // edge line
+  [[NEAR_Z, -80, 1], [-80, -107, 18], [-107, END_Z, 1]].forEach(function (r) {
+    [-1, 1].forEach(function (sd) {
+      ground(sd * (ROAD + .7), sd * WALK, r[0], r[1], r[2] > 1 ? 8 : 1, r[2], 0, pavers);
+      ground(sd * 15.3, sd * 15.92, r[0], r[1], 1, 1, .035, yellow);
+    });
   });
-  for (z = -112; z > END_Z; z -= 34) slab(-.25, .25, z, z - 15, .3, paint);                                                  // centre dashes
-  for (i = 0; i < 9; i++) slab(-10.4 + i * 2.4, -10.4 + i * 2.4 + 1.35, -84, -103, .3, paint);                                // zebra crossing
+  [[NEAR_Z, -80.5], [-80.5, -84], [-84, -103], [-103, -106.5], [-106.5, END_Z]].forEach(function (r) { kerbRun(r[0], r[1]); });
+
+  // road paint: centre dashes, crossing, stop lines, bicycle lanes with blue arrows
+  for (z = -112; z > END_Z; z -= 34) strip(-.22, .22, z, z - 15, white);
+  for (i = 0; i < 9; i++) strip(-10.4 + i * 2.4, -10.4 + i * 2.4 + 1.35, CROSS[0], CROSS[1], white);
+  strip(-8.2, -.5, -79, -80.3, white); strip(.5, 8.2, -107, -108.3, white);
+  var arrow = new Shape(); [[-.85, 0], [0, .95], [.85, 0], [.85, 1], [0, 1.95], [-.85, 1]].forEach(function (p, k) { arrow[k ? "lineTo" : "moveTo"](p[0], p[1]); });
+  var bicycle = new MeshLambertMaterial({ map: decal(128, 256, paintBicycle), transparent: true, depthWrite: false });
+  [-1, 1].forEach(function (sd) {
+    [[NEAR_Z, -79], [-108.5, END_Z]].forEach(function (r) { strip(sd * 8.42, sd * 8.62, r[0], r[1], white); strip(sd * 11, sd * 11.15, r[0], r[1], white); });
+    for (z = -26, i = 0; z > END_Z; z -= 7, i++) {
+      if (z < -74 && z > -110) continue;
+      if (i % 9 === 4) { var b = slab(sd * 8.95, sd * 10.75, z + 2.4, z - 2.6, .2, bicycle); b.rotation.z = sd < 0 ? 0 : Math.PI; }
+      else mark(new ShapeGeometry(arrow), blue, sd * 9.85, z, sd < 0 ? 0 : Math.PI);
+    }
+    strip(sd * 11.16, sd * ROAD, NEAR_Z, END_Z, gutter);
+    for (z = -31; z > -420; z -= 24) {                       // drain grates in the gutter
+      if (z < CROSS[0] && z > CROSS[1]) continue;
+      strip(sd * 11.22, sd * 11.84, z, z - 1.5, iron);
+      for (i = 0; i < 6; i++) { var bar = new Mesh(new BoxGeometry(.6, .05, .11), gutter); bar.position.set(sd * 11.53, .21, z - .15 - i * .24); marks.add(bar); }
+    }
+    // guard railing between the bicycles and the people, open at the crossing and at regular gaps
+    for (z = -27; z > -430; z -= 13) {
+      if (z - 9 < -78 && z > -110 || z - 9 < -186 && z > -195) continue;
+      for (i = 0; i < 3; i++) { var post = new Mesh(new CylinderGeometry(.1, .1, 1.75, 8), pipe); post.position.set(sd * 13.05, 1.3, z - i * 4.5); fence.add(post); }
+      [1.25, 2.12].forEach(function (y) { var rail = new Mesh(new CylinderGeometry(.085, .085, 9, 8), pipe); rail.rotation.x = Math.PI / 2; rail.position.set(sd * 13.05, y, z - 4.5); fence.add(rail); });
+    }
+    for (z = CROSS[0] + 1.5; z > CROSS[1] - 3; z -= 5.4) {     // bollards keep cars off the dropped kerb, people and bikes pass between
+      var bollard = new Mesh(new CylinderGeometry(.2, .22, 1.9, 10), pipe), cap = new Mesh(new CylinderGeometry(.21, .21, .3, 10), yellow);
+      bollard.position.set(sd * 13.3, 1.2, z); cap.position.set(sd * 13.3, 1.9, z); fence.add(bollard, cap);
+    }
+  });
+  bake(marks); marks.children.forEach(function (m) { m.castShadow = false; }); bake(fence); scene.add(marks, fence);
+
+  // manhole covers with Mount Fuji and waves, on the road and the pavement
+  var cover = new MeshPhongMaterial({ map: decal(256, 256, paintManhole), transparent: true, depthWrite: false, specular: 0x555555, shininess: 30 });
+  [[-4.6, -52], [3.4, -66], [-2.8, -138], [5, -176], [-4.4, -245], [16.4, -47], [-16.5, -61], [16.3, -124], [-16.4, -152]].forEach(function (p) {
+    slab(p[0] - 1, p[0] + 1, p[1] + 1, p[1] - 1, groundHeight(p[0], p[1]) + .06, cover);
+  });
+  scene.children.slice(already).forEach(function (m) { pavedStreet.add(m); });
+  clipTo(pavedStreet, pavedSide); scene.add(pavedStreet);
 })();
+(function buildDirtRoad() {
+  dirtStreet.add(slab(-22, 22, NEAR_Z + 10, END_Z, DIRT_Y, mat(0xc2a574, DIRT, { transparent: true, depthWrite: false })));
+  // grass tufts along the edges: a few leaning blades each
+  var blades = [], i, n = 0, o = new Object3D(), green = new Color(0x6d8a45);
+  for (i = 0; i < 6; i++) blades.push([new ConeGeometry(.07, 1.1 + hash(i, 641) * .7, 3, 1, true).translate(0, .6, 0).rotateZ((hash(i, 642) - .5) * .9).rotateY(i * 1.1).translate((hash(i, 643) - .5) * .5, 0, (hash(i, 644) - .5) * .5), [1, 1, 1]]);
+  var tufts = new InstancedMesh(tree(blades), new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 900);
+  for (i = 0; i < 900; i++) {
+    var sd = i % 2 ? 1 : -1, z = NEAR_Z - 8 - Math.pow(hash(i, 645), 1.6) * 420, size = .5 + hash(i, 646) * .8;
+    if (Math.abs(z + 190) < 4) continue;                     // not through the torii's stone feet
+    o.position.set(sd * (10.8 + Math.pow(hash(i, 647), 1.4) * 9), 0, z); o.rotation.y = hash(i, 648) * 6.3; o.scale.setScalar(size); o.updateMatrix();
+    tufts.setMatrixAt(n, o.matrix); tufts.setColorAt(n, green.clone().multiplyScalar(.75 + .5 * hash(i, 649))); n++;
+  }
+  tufts.count = n; tufts.frustumCulled = false; dirtStreet.add(tufts);
+  clipTo(dirtStreet, dirtSide); scene.add(dirtStreet);
+})();
+function decal(w, h, paint) {
+  var cv = document.createElement("canvas"); cv.width = w; cv.height = h; paint(cv.getContext("2d"));
+  var map = new CanvasTexture(cv); map.colorSpace = SRGBColorSpace; map.anisotropy = 8; return map;
+}
+function paintBicycle(g) {                                   // white lane symbol, travelling toward the top of the picture
+  g.strokeStyle = g.fillStyle = "#e9e5d8"; g.lineWidth = 8; g.lineCap = g.lineJoin = "round";
+  [[30, 208], [98, 208]].forEach(function (c) { g.beginPath(); g.ellipse(c[0], c[1], 22, 32, 0, 0, Math.PI * 2); g.stroke(); });
+  g.beginPath(); g.moveTo(30, 208); g.lineTo(46, 152); g.lineTo(84, 152); g.lineTo(62, 206); g.lineTo(30, 208); g.moveTo(62, 206); g.lineTo(42, 138); g.moveTo(34, 138); g.lineTo(52, 138);
+  g.moveTo(98, 208); g.lineTo(80, 130); g.lineTo(96, 130); g.stroke();
+  g.beginPath(); g.moveTo(64, 6); g.lineTo(98, 58); g.lineTo(76, 58); g.lineTo(76, 104); g.lineTo(52, 104); g.lineTo(52, 58); g.lineTo(30, 58); g.closePath(); g.fill();
+  g.globalCompositeOperation = "destination-out";            // worn patches
+  for (var i = 0; i < 60; i++) radial(g, hash(i, 620) * 128, hash(i, 621) * 256, 3 + hash(i, 622) * 9, [[0, "0,0,0,.75"], [1, "0,0,0,0"]]);
+}
+function paintManhole(g) {
+  var i, x;
+  g.beginPath(); g.arc(128, 128, 124, 0, Math.PI * 2); g.fillStyle = "#77746d"; g.fill();
+  g.beginPath(); g.arc(128, 128, 110, 0, Math.PI * 2); g.fillStyle = "#4b4a49"; g.fill(); g.save(); g.clip();
+  g.strokeStyle = "#7d7a74"; g.lineWidth = 5;
+  for (i = 0; i < 6; i++) for (x = -1; x < 8; x++) { g.beginPath(); g.arc(x * 40 + i % 2 * 20, 176 + i * 16, 18, Math.PI, 0); g.stroke(); }      // waves
+  g.beginPath(); g.moveTo(36, 160); g.quadraticCurveTo(92, 130, 108, 66); g.lineTo(148, 66); g.quadraticCurveTo(164, 130, 220, 160); g.closePath(); g.fillStyle = "#5e5c59"; g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(108, 66); g.lineTo(148, 66); g.lineTo(160, 106); g.lineTo(146, 94); g.lineTo(134, 110); g.lineTo(122, 94); g.lineTo(110, 110); g.lineTo(97, 104); g.closePath(); g.fillStyle = "#96938c"; g.fill();
+  for (i = 0; i < 40; i++) radial(g, hash(i, 630) * 256, hash(i, 631) * 256, 10 + hash(i, 632) * 26, [[0, "96,60,30,.2"], [1, "96,60,30,0"]]);
+  g.restore(); g.strokeStyle = "#2c2b2a"; g.lineWidth = 4; g.beginPath(); g.arc(128, 128, 112, 0, Math.PI * 2); g.stroke();
+}
 
 // a beam whose ends sweep upward, spanning the gate
 function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
@@ -314,13 +486,13 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
   m.position.z = z - depth / 2; scene.add(m);
 }
 (function buildTorii() {
-  var z = -190, half = 14, height = 18, red = flat(0xc23b32), black = flat(0x2a2426), stone = flat(0x8f8b84);
+  var z = -190, half = 13.6, height = 18, red = flat(0xc23b32), black = flat(0x2a2426), stone = flat(0x8f8b84);
   [-1, 1].forEach(function (sd) {
     var post = new Mesh(new CylinderGeometry(.85, 1.05, height, 16), red);
     post.position.set(sd * half, height / 2, z); scene.add(post);
-    var foot = new Mesh(new CylinderGeometry(1.35, 1.45, 2.2, 16), black);
+    var foot = new Mesh(new CylinderGeometry(1.15, 1.2, 2.2, 16), black);
     foot.position.set(sd * half, 1.1, z); scene.add(foot);
-    box(3.8, .8, 3.8, sd * half, .4, z, stone);
+    box(2.4, .9, 2.4, sd * half, .45, z, stone);
   });
   box(half * 2 + 6, 1.3, 1.2, 0, height - 3.6, z, red);       // lower tie beam
   box(1.6, 2.6, .7, 0, height - 1.7, z, red);                 // centre strut
@@ -329,13 +501,13 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
 })();
 
 // ---- the village: wooden houses along both sides of the street, rising one after another ----
-var houses = [], CITY_AT = 27, TOWN_AT = 12;                    // seconds after the start when the town begins to replace the village
+var houses = [], NEON_AT = 45, CITY_AT = 27, TOWN_AT = 12;                    // seconds after the start when the town begins to replace the village
 // city windows: some stay dark, some light up warm or cool white in the evening; red warning lights blink on the tallest roofs
 var glassDark = mat(0x222e3a, GLASS);
 var glassWarm = mat(0x26323d, GLASS, { emissive: 0xffc873, emissiveIntensity: 0 });
 var glassCool = mat(0x243140, GLASS, { emissive: 0xcfe2ff, emissiveIntensity: 0 });
 var beacon = new MeshLambertMaterial({ color: 0x8c1f1a, emissive: 0xff2a1a, emissiveIntensity: 0 });
-var cityGround = mat(0x96958f, STONE, { transparent: true, opacity: 0, depthWrite: false });
+var cityGround = mat(0xa3a099, YARD, { transparent: true, opacity: 0, depthWrite: false });
 var lanternGlow = new MeshLambertMaterial({ color: 0xc9281c, emissive: 0xff3a1c, emissiveIntensity: .1 });
 var haloGlow = (function () {                        // soft light around each lantern at night
   var cv = document.createElement("canvas"); cv.width = cv.height = 64;
@@ -344,21 +516,22 @@ var haloGlow = (function () {                        // soft light around each l
   return new SpriteMaterial({ map: map, blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false, opacity: 0 });
 })();
 // merge a building's parts into one mesh per material, so a whole street stays cheap to draw
-function bake(group) {
+function bake(group, single) {                       // single: fold every part into that one material, keeping each part's colour
   var byMaterial = new Map();
   group.children.slice().forEach(function (m) {
     if (!m.isMesh) return;
     m.updateMatrix();
     var g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix);
-    var list = byMaterial.get(m.material) || { pos: [], nor: [] }, p = g.attributes.position.array, n = g.attributes.normal.array;
-    for (var i = 0; i < p.length; i++) { list.pos.push(p[i]); list.nor.push(n[i]); }
-    byMaterial.set(m.material, list);
+    var target = single || m.material, c = m.material.color, list = byMaterial.get(target) || { pos: [], nor: [], col: [] }, p = g.attributes.position.array, n = g.attributes.normal.array;
+    for (var i = 0; i < p.length; i++) { list.pos.push(p[i]); list.nor.push(n[i]); if (single && i % 3 === 0) list.col.push(c.r, c.g, c.b); }
+    byMaterial.set(target, list);
     group.remove(m);
   });
   byMaterial.forEach(function (list, material) {
     var geo = new BufferGeometry();
     geo.setAttribute("position", new Float32BufferAttribute(list.pos, 3));
     geo.setAttribute("normal", new Float32BufferAttribute(list.nor, 3));
+    if (single) geo.setAttribute("color", new Float32BufferAttribute(list.col, 3));
     var mesh = new Mesh(geo, material); mesh.castShadow = mesh.receiveShadow = true;
     group.add(mesh);
   });
@@ -463,6 +636,7 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     g.position.set(sd * (frontX + d / 2), 0, z);
     g.rotation.y = sd > 0 ? Math.PI : 0;
     var entry = raise(g, delay); entry.rise = 2.4;
+    if (frontX < 42) entry.sign = { front: d / 2, near: near, len: len, from: frontX < 20 ? 6 : 15.5, to: H - 1.5 };
     return entry;
   }
   // a two-storey shophouse, front facing +x: open lit shop below, lattice windows above, lanterns under the eave
@@ -500,7 +674,7 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     [-1, 1].forEach(function (s2) { part(g, new BoxGeometry(1.5, 1.3, .5), roof, 0, top + rise + .6, s2 * (len / 2 + .9)); });     // ridge-end tiles
     for (k = 0; k < 3; k++) {                                                                                    // potted plants by the door
       var pz = -len * .46 + k * 1.3;
-      part(g, new CylinderGeometry(.42, .3, .8, 8), pot, front + 1.2, .9, pz); bush(g, front + 1.2, 1.2, pz, .5, Math.floor(seed * 5 + k));
+      part(g, new CylinderGeometry(.42, .3, .8, 8), pot, front + .75, .9, pz); bush(g, front + .75, 1.2, pz, .5, Math.floor(seed * 5 + k));
     }
     var side = hash(seed, 7) < .5 ? -1 : 1;                                                                      // hanging sign
     part(g, new BoxGeometry(1.7, 3.8, .35), cloth, front + 1.2, h1 + 3.2, side * (len / 2 - .6));
@@ -514,7 +688,9 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     });
     g.position.set(sd * (18.4 + d / 2), 0, z);
     g.rotation.y = sd > 0 ? Math.PI : 0;
-    return raise(g, delay);
+    var entry = raise(g, delay);
+    entry.sign = { front: front, near: sd < 0 ? 1 : -1, len: len, from: h1 + 1.8, to: top + rise, board: [front + 1.2, h1 + 3.2, side * (len / 2 - .6)] };
+    return entry;
   }
   [-1, 1].forEach(function (sd, side) {
     var i, z;
@@ -541,6 +717,199 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
 })();
 
 // ---- mist: banks of drifting noise lying between the mountain ranges, thick near the ground with wispy, uneven tops ----
+// ---- signs: framed lightboxes, neon tubes on metal panels, wooden shop boards, and the Kabukicho gate ----
+// All faces share one picture (16 x 2 cells of 128 x 512 px), painted twice: how the sign looks in daylight, and the light it gives at night.
+// Only characters listed in font.css (and plain Latin) may be used.
+var GOTHIC = '"Yu Gothic UI", "Meiryo", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", "FujiKanji", sans-serif';
+var MINCHO = '"Yu Mincho", "Hiragino Mincho ProN", "Noto Serif JP", "FujiKanji", serif';
+var WHITE_BOX = 0, COLOUR_BOX = 1, TUBES = 2;
+var SIGNS = [["歌舞伎町", "#c3202b", COLOUR_BOX], ["酒", "#b3261e", WHITE_BOX], ["薬", "#1c8a55", COLOUR_BOX], ["桜湯", "#ff7ab8", TUBES], ["龍", "#ff4a34", TUBES],
+  ["金龍", "#a8761a", WHITE_BOX], ["富士", "#1f5c9e", COLOUR_BOX], ["夜桜", "#b83a78", WHITE_BOX], ["ビジネス", "#1d5596", WHITE_BOX], ["大都", "#5b3f8f", COLOUR_BOX],
+  ["薬店", "#187a4c", WHITE_BOX], ["酒店", "#ffab45", TUBES], ["一番街", "#b8232b", WHITE_BOX], ["春風", "#5fd0ff", TUBES], ["繁華街", "#c04a22", COLOUR_BOX],
+  ["宿", "#26415f", WHITE_BOX], ["駅前", "#e0a21a", COLOUR_BOX], ["大番", "#7b2430", WHITE_BOX], ["遊", "#c48bff", TUBES], ["歌", "#ff5f8f", TUBES]];
+var BOARDS = ["酒店", "薬店", "桜湯", "大番", "金龍", "富士"];          // wooden boards for the shops
+var FLOORS = ["1F", "2F", "3F", "B1", "4F", "5F"];
+function cellHeight(n) { return n < SIGNS.length ? SIGNS[n][0].length * 100 + 66 : 361; }
+// years of weather: blotches, streaks running down from the top edge, rust in the lower corners
+function weather(g, x, y, w, h, seed, strength) {
+  var i, px, len, grad;
+  for (i = 0; i < 16; i++) radial(g, x + hash(i, seed) * w, y + hash(i, seed + 1) * h, 14 + hash(i, seed + 2) * w * .4, [[0, "70,58,42," + .13 * strength], [1, "70,58,42,0"]]);
+  for (i = 0; i < 14; i++) {
+    px = x + hash(i, seed + 3) * w; len = h * (.1 + .45 * hash(i, seed + 4));
+    grad = g.createLinearGradient(0, y, 0, y + len); grad.addColorStop(0, "rgba(52,42,32," + .34 * strength + ")"); grad.addColorStop(1, "rgba(52,42,32,0)");
+    g.fillStyle = grad; g.fillRect(px, y, 1.5 + hash(i, seed + 5) * 5, len);
+  }
+  [[0, 1], [w, 1], [0, 0], [w, 0]].forEach(function (c, k) {
+    radial(g, x + c[0], y + c[1] * h, 14 + 20 * hash(k, seed + 6), [[0, "118,62,24," + .5 * strength], [1, "118,62,24,0"]]);
+  });
+}
+function shade(g, x, y, w, h, stops, across) {     // a straight gradient laid over a rectangle
+  var grad = across ? g.createLinearGradient(x, 0, x + w, 0) : g.createLinearGradient(0, y, 0, y + h);
+  stops.forEach(function (s) { grad.addColorStop(s[0], "rgba(" + s[1] + ")"); });
+  g.fillStyle = grad; g.fillRect(x, y, w, h);
+}
+function paintSign(g, n, x, y, light) {
+  var word = SIGNS[n][0], c = SIGNS[n][1], style = SIGNS[n][2], h = cellHeight(n), i, foot = y + h - 23;
+  function letters(font, fill) {
+    g.font = font; g.fillStyle = fill;
+    for (i = 0; i < word.length; i++) g.fillText(word[i], x + 64, y + 60 + i * 100);
+  }
+  if (style === TUBES) {
+    g.fillStyle = light ? "#000" : "#2b2a2f"; g.fillRect(x, y, 128, h);
+    if (light) radial(g, x + 64, y + h / 2, h * .6, [[0, "60,40,60,.45"], [1, "20,10,20,0"]]);                      // panel faintly lit by its own tubes
+    else for (i = 0; i < 4; i++) { g.fillStyle = "#77767a"; g.fillRect(x + (i % 2 ? 114 : 8), i < 2 ? y + 8 : y + h - 14, 6, 6); }      // bolts
+    g.lineWidth = 4; g.strokeStyle = light ? c : "#cfc4c4"; g.shadowColor = c; g.shadowBlur = light ? 16 : 0;
+    g.strokeRect(x + 14, y + 12, 100, h - 24);
+    letters("400 80px " + GOTHIC, light ? c : "#ddd2d0"); if (light) letters("400 80px " + GOTHIC, c);
+    g.shadowBlur = 0;
+    if (light) { g.globalAlpha = .6; letters("300 80px " + GOTHIC, "#fff"); g.globalAlpha = 1; }
+    g.font = "600 26px " + GOTHIC; g.fillStyle = light ? c : "#ddd2d0"; g.fillText(FLOORS[n % 6], x + 64, foot - 6);
+  } else {
+    var white = style === WHITE_BOX;
+    g.fillStyle = white ? (light ? "#fff0d2" : "#e9e3d3") : c; g.fillRect(x, y, 128, h);
+    letters((n % 2 ? "700" : "600") + " 90px " + (n % 2 ? MINCHO : GOTHIC), white ? c : "#fffaf0");
+    g.fillStyle = white ? c : "#f4ecda"; g.fillRect(x, y + h - 44, 128, 44);                                      // footer with the floor
+    g.font = "700 30px " + GOTHIC; g.fillStyle = white ? "#fffaf0" : c; g.fillText(FLOORS[n % 6], x + 64, foot);
+    if (light) {                                    // fluorescent tubes behind the acrylic: bright down the middle, dull at the edges
+      shade(g, x, y, 128, h, [[0, "10,6,2,.62"], [.24, "10,6,2,.12"], [.5, "10,6,2,0"], [.76, "10,6,2,.12"], [1, "10,6,2,.62"]], true);
+      shade(g, x, y, 128, h, [[0, "10,6,2,.55"], [.1, "10,6,2,.08"], [.47, "10,6,2,.05"], [.5, "10,6,2,.3"], [.53, "10,6,2,.05"], [.9, "10,6,2,.08"], [1, "10,6,2,.55"]]);
+    } else shade(g, x, y, 128, h, [[0, "255,255,255,.16"], [.3, "255,255,255,0"], [1, "40,34,28,.16"]]);            // sun-faded top
+  }
+  weather(g, x, y, 128, h, 900 + n * 11, light ? .75 : 1);
+}
+function paintBoard(g, n, x, y) {                  // planed timber, cut and inked letters
+  var word = BOARDS[n - SIGNS.length], h = cellHeight(n), i, dark = n % 2;
+  g.fillStyle = dark ? "#4c3322" : "#a9835a"; g.fillRect(x, y, 128, h);
+  for (i = 0; i < 46; i++) { g.fillStyle = hash(i, n) < .5 ? "rgba(40,22,10,.16)" : "rgba(255,226,180,.1)"; g.fillRect(x + hash(i, n + 1) * 128, y, 1 + hash(i, n + 2) * 3, h); }
+  g.strokeStyle = "rgba(30,16,8,.7)"; g.lineWidth = 8; g.strokeRect(x + 4, y + 4, 120, h - 8);
+  g.font = "700 96px " + MINCHO;
+  for (i = 0; i < 2; i++) {
+    g.fillStyle = dark ? "rgba(0,0,0,.6)" : "rgba(255,235,200,.35)"; g.fillText(word[i], x + 66, y + 107 + i * 146);
+    g.fillStyle = dark ? "#d8b05a" : "#20150e"; g.fillText(word[i], x + 64, y + 104 + i * 146);
+  }
+  weather(g, x, y, 128, h, 990 + n * 11, .8);
+}
+function paintSigns(g, light) {
+  g.clearRect(0, 0, 2048, 1024); g.textAlign = "center"; g.textBaseline = "middle";
+  for (var n = 0; n < SIGNS.length + BOARDS.length; n++) {
+    var x = n % 16 * 128, y = Math.floor(n / 16) * 512;
+    g.save(); g.beginPath(); g.rect(x, y, 128, cellHeight(n)); g.clip();
+    if (n < SIGNS.length) paintSign(g, n, x, y, light); else paintBoard(g, n, x, y);
+    g.restore();
+  }
+}
+function paintGate(g, light) {
+  g.fillStyle = light ? "#4a0608" : "#a81b20"; g.fillRect(0, 0, 1024, 208);
+  if (!light) for (var j = 1; j < 7; j++) { g.fillStyle = "rgba(40,6,6,.45)"; g.fillRect(j * 146, 0, 2, 208); }     // seams between the steel panels
+  g.textAlign = "center"; g.textBaseline = "middle"; g.font = "800 122px " + GOTHIC; g.lineJoin = "round";
+  "歌舞伎町一番街".split("").forEach(function (ch, i) {
+    var x = 512 + (i - 3) * 136;
+    if (!light) { g.fillStyle = "rgba(30,4,4,.6)"; g.fillText(ch, x + 5, 113); }                                  // raised letters throw a small shadow
+    g.shadowColor = "#ff9a3c"; g.shadowBlur = light ? 20 : 0;
+    g.strokeStyle = light ? "#ffb347" : "#d9a13c"; g.lineWidth = 7; g.strokeText(ch, x, 108);
+    g.shadowBlur = 0; g.fillStyle = light ? "#fff3d6" : "#f0e7d4"; g.fillText(ch, x, 108);
+  });
+  g.strokeStyle = light ? "#ff5a48" : "#e6cfc4"; g.lineWidth = 5; g.shadowColor = "#ff3020"; g.shadowBlur = light ? 18 : 0;
+  g.strokeRect(13, 13, 998, 182); g.shadowBlur = 0;
+  weather(g, 0, 0, 1024, 208, 1300, light ? .5 : .9);
+}
+function signTexture(w, h, paint, light) {         // painted at once, and again when the embedded font is ready
+  var cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  var g = cv.getContext("2d"), map = new CanvasTexture(cv);
+  map.colorSpace = SRGBColorSpace; map.anisotropy = 8; paint(g, light);
+  if (document.fonts) document.fonts.load('600 88px "FujiKanji"', "歌").then(function () { paint(g, light); map.needsUpdate = true; });
+  return map;
+}
+var signDay = signTexture(2048, 1024, paintSigns, false), signLight = signTexture(2048, 1024, paintSigns, true);
+function litFace(day, light) {                     // a glossy printed face, shaded by the sun, glowing from inside in the evening
+  return new MeshPhongMaterial({ map: day, emissiveMap: light, emissive: 0xffffff, emissiveIntensity: 0, specular: 0x2c2c2c, shininess: 45 });
+}
+var neonMats = [0, 1, 2, 3].map(function () { return litFace(signDay, signLight); });      // four circuits: the last one flickers
+var gateFace = litFace(signTexture(1024, 208, paintGate, false), signTexture(1024, 208, paintGate, true)), boardFace = new MeshLambertMaterial({ map: signDay });
+var bulbs = new MeshLambertMaterial({ color: 0xe9dfc6, emissive: 0xffd27a, emissiveIntensity: .05 });
+function signFace(n, width) {
+  var h = cellHeight(n), geo = new PlaneGeometry(width, width * h / 128), uv = geo.attributes.uv;
+  for (var i = 0; i < uv.count; i++) uv.setXY(i, (n % 16 + uv.getX(i)) / 16, 1 - (Math.floor(n / 16) * 512 + (1 - uv.getY(i)) * h) / 1024);
+  return geo;
+}
+var neons = [], glowSpots = [];
+(function buildNeon() {
+  var casing = mat(0x3c3b40, STONE), steel = mat(0x9b9d9e, STONE, { specular: 0x555555, shininess: 30 }), cream = mat(0xcfc8b8, STONE), serial = 0;
+  var fixture = mat(0xffffff, STONE, { vertexColors: true, specular: 0x333333, shininess: 30 });
+  function hang(entry, bottom, along, width, n) {    // a sign sticking out over the pavement, its face toward the viewer
+    var s = entry.sign, height = width * cellHeight(n) / 128, g = new Group(), style = SIGNS[n][2], sz = s.near, id = serial, k;
+    if (bottom + height > s.to + 3) return 0;
+    serial++;
+    function add(w, h, d, x, y, z, material) { var m = new Mesh(new BoxGeometry(w, h, d), material); m.position.set(x, y, z); g.add(m); return m; }
+    var deep = style === TUBES ? .35 : .9, face = sz * deep / 2, reach = 1 + hash(id, 805) * .5;
+    add(width, height, deep, 0, 0, 0, style === TUBES ? casing : cream);
+    [-1, 1].forEach(function (e) {                   // a raised metal frame, so the panel sits slightly inside it
+      add(.16, height + .3, deep + .24, e * (width / 2 + .08), 0, 0, steel); add(width, .16, deep + .24, 0, e * (height / 2 + .08), 0, steel);
+    });
+    for (k = 0; k < 2; k++) {                        // brackets bolted to the wall, with a diagonal brace
+      var by = (k ? -.32 : .36) * height, inner = -width / 2 - reach;
+      add(reach, .16, .16, -width / 2 - reach / 2, by, 0, casing); add(.12, .8, .6, inner + .05, by, 0, steel);
+      add(Math.hypot(reach, .7), .09, .09, -width / 2 - reach / 2, by - .35, 0, casing).rotation.z = Math.atan2(.7, reach);
+    }
+    add(.07, height * .5, .07, -width / 2 - .3, -height * .1, -face, casing);       // power cable
+    bake(g, fixture);
+    var panel = new Mesh(signFace(n, width), neonMats[id % 9 === 8 ? 3 : id % 3]);
+    panel.position.z = face + sz * .03; panel.rotation.y = sz > 0 ? 0 : Math.PI; panel.receiveShadow = true; g.add(panel);
+    g.position.set(s.front + reach + width / 2, bottom + height / 2, along);
+    g.rotation.set(0, (hash(id, 806) - .5) * .09, (hash(id, 807) - .5) * .022); g.visible = false;                  // nothing hangs perfectly straight
+    entry.group.add(g);
+    var wx = entry.group.position.x + sz * g.position.x, wz = entry.group.position.z + sz * along;
+    neons.push({ group: g, delay: NEON_AT + (-wz - 60) / 80 + hash(id, 801) * 1.5 });
+    glowSpots.push([wx, bottom + height / 2, wz + .9, width, height, style === WHITE_BOX ? "#ffe2b0" : SIGNS[n][1]]);
+    return height;
+  }
+  houses.forEach(function (entry, i) {
+    var s = entry.sign, n = Math.floor(hash(i, 802) * SIGNS.length), k;
+    if (!s) return;
+    if (s.board) {
+      k = i % BOARDS.length;
+      var face = new Mesh(signFace(SIGNS.length + k, 1.1), boardFace);
+      face.position.set(s.board[0], s.board[1], s.board[2] + s.near * .23); face.rotation.y = s.near > 0 ? 0 : Math.PI;
+      entry.group.add(face);
+    }
+    // the first word that fits; taller blocks get a second sign above the first, so neither hides the other
+    var along = s.board ? 0 : s.near * s.len * .32, tall = 0;
+    for (k = 0; k < 8 && !tall; k++) tall = hang(entry, s.from, along, s.board ? 2 : 3 + hash(i, 803) * 1.2, (n + k) % SIGNS.length);
+    if (!s.board && tall) for (k = 0; k < 8; k++) if (hang(entry, s.from + tall + .9, along, 2.7, (n + 7 + k) % SIGNS.length)) break;
+  });
+
+  // the red gate across the street, in front of the torii
+  var g = new Group(), red = mat(0xb01a1f, STONE, { specular: 0x333333, shininess: 25 }), gold = mat(0xb98d42, STONE, { specular: 0x555544, shininess: 30 }), z = -112, j;
+  function add(geometry, material, x, y, zz) { var m = new Mesh(geometry, material); m.position.set(x, y, zz); g.add(m); }
+  [-1, 1].forEach(function (sd) {
+    add(new BoxGeometry(1.5, 23, 1.5), red, sd * 13.6, 11.5, 0); add(new BoxGeometry(2, 1.6, 2), casing, sd * 13.6, .8, 0);
+    add(new BoxGeometry(1.9, .5, 1.9), gold, sd * 13.6, 16, 0); add(new SphereGeometry(1.1, 12, 10), bulbs, sd * 13.6, 24, 0);
+  });
+  add(new BoxGeometry(28.6, 6, 1.2), red, 0, 20, 0); add(new BoxGeometry(32, .5, 1.8), gold, 0, 23.2, 0); add(new BoxGeometry(30, .4, 1.6), gold, 0, 16.8, 0);
+  for (j = 0; j < 26; j++) { add(new SphereGeometry(.27, 6, 5), bulbs, -14.4 + j * 1.152, 23.75, .5); add(new SphereGeometry(.27, 6, 5), bulbs, -14.4 + j * 1.152, 16.4, .5); }
+  bake(g);
+  var panel = new Mesh(new PlaneGeometry(27.6, 5.6), gateFace); panel.position.set(0, 20, .65); g.add(panel);
+  g.position.z = z; g.visible = false; scene.add(g);
+  houses.push({ group: g, delay: NEON_AT, until: Infinity, rise: 2 });
+  glowSpots.push([0, 20, z + 1.2, 26, 6, "#ff5a3a"]);
+})();
+// light around every sign, and its colour spilled on the ground below
+var glowMap = (function () {
+  var cv = document.createElement("canvas"); cv.width = cv.height = 128;
+  radial(cv.getContext("2d"), 64, 64, 64, [[0, "255,255,255,.75"], [.3, "255,255,255,.32"], [.65, "255,255,255,.08"], [1, "255,255,255,0"]]);
+  return new CanvasTexture(cv);
+})();
+function glowLayer(place) {
+  var m = new InstancedMesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ map: glowMap, blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false, opacity: 0 }), glowSpots.length);
+  var o = new Object3D();
+  glowSpots.forEach(function (p, i) { o.rotation.set(0, 0, 0); place(o, p); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, new Color(p[5])); });
+  m.renderOrder = 2; m.frustumCulled = false; scene.add(m); return m.material;
+}
+var airGlow = glowLayer(function (o, p) { o.position.set(p[0], p[1], p[2]); o.scale.set(p[3] * 1.8 + 4, p[4] * 1.25 + 4, 1); });
+var groundGlow = glowLayer(function (o, p) {
+  o.position.set(p[0] * .72, .55, p[2] + 3); o.rotation.x = -Math.PI / 2; o.scale.set(p[3] + 17, 30, 1);
+});
+
 var mists = [], mistTime = { value: 0 };
 function buildMist(z, height, opacity, speed, seed) {
   var width = -z * 3.4;                             // always wider than the view at that distance
@@ -768,9 +1137,18 @@ function tick(now) {
   });
   var key = tod + "/" + Math.min(t, 60);                     // redraw shadows only while something moves, and then on every third frame
   if (key !== shadowKey && frames++ % 3 === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = true; }
+  neons.forEach(function (n) { var p = clamp01((t - n.delay) / .45); n.group.visible = p > 0; n.group.scale.y = Math.max(.001, p); });
+  layPaving(t);
   cityGround.opacity = smooth(CITY_AT, CITY_AT + 5, t);
   setTime(tod);
-  beacon.emissiveIntensity = stars.material.uniforms.fade.value * (still ? 1 : .15 + 1.6 * smooth(.2, .8, Math.sin(now / 480)));
+  var lit = stars.material.uniforms.fade.value, evening = smooth(.3, .62, (Math.cos(tod * Math.PI * 2) + 1) / 2), on = smooth(NEON_AT + 1, NEON_AT + 6, t);
+  neonMats.forEach(function (m, i) {
+    var f = still ? 1 : i === 3 ? (Math.sin(now / 90) + Math.sin(now / 37 + 2) + Math.sin(now / 1300) * 1.6 < -1.3 ? .35 : 1) : .95 + .05 * Math.sin(now / 700 + i * 2);
+    m.emissiveIntensity = 1.02 * evening * f;
+  });
+  gateFace.emissiveIntensity = evening; bulbs.emissiveIntensity = .05 + evening * (still ? 1 : .85 + .15 * Math.sin(now / 260));
+  airGlow.opacity = .28 * evening * on; groundGlow.opacity = .3 * evening * on;
+  beacon.emissiveIntensity = lit * (still ? 1 : .15 + 1.6 * smooth(.2, .8, Math.sin(now / 480)));
   mistTime.value = still ? 0 : now / 1000;
   stars.material.uniforms.time.value = still ? 0 : now / 1000;     // keeps twinkling while the day is paused
   renderer.render(scene, camera);
@@ -792,6 +1170,6 @@ scene.traverse(function (o) {                             // everything solid ta
   o.receiveShadow = true;
   if (o.geometry.type !== "BufferGeometry" && o.geometry.type !== "PlaneGeometry") o.castShadow = true;
 });
-window.__fuji3d = { pin: function (v, seconds) { setPaused(true); tod = v % 1; if (seconds !== undefined) { age = seconds; held = true; } } };   // test hook: freeze time of day and growth (seconds)
+window.__fuji3d = { scene: scene, ways: WAYS, pin: function (v, seconds) { setPaused(true); tod = v % 1; if (seconds !== undefined) { age = seconds; held = true; } } };   // test hook: freeze time of day and growth (seconds)
 setPaused(paused);
 requestAnimationFrame(tick);
