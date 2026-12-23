@@ -2,9 +2,11 @@
    The framing copies the 2D version's 1600x900 picture: horizon at y=592, summit at y=208, cropped like "slice". */
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Mesh, MeshLambertMaterial, BufferGeometry, Float32BufferAttribute,
-  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, Plane, MeshPhongMaterial, PCFShadowMap, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ShapeGeometry, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
+  PlaneGeometry, BoxGeometry, Group, Points, ShaderMaterial, Vector2, Vector3, Plane, MeshPhongMaterial, PCFShadowMap, SphereGeometry, Sprite, SpriteMaterial, AdditiveBlending, Shape, ShapeGeometry, Line, LineBasicMaterial, ExtrudeGeometry, HemisphereLight, DirectionalLight, Color, Fog,
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
+import { createPeople } from "./people.js";
+import { createDoors, HOUSE, SHOP, AUTO } from "./doors.js";
 
 var REF = { w: 1600, h: 900, horizon: 592, focal: 1236 };
 var EYE = 12, DIST = 2000;                        // camera height and distance to the mountain
@@ -343,7 +345,7 @@ var pavedSide = new Plane(new Vector3(0, 0, 1), 0), dirtSide = new Plane(new Vec
 function clipTo(group, plane) {
   group.traverse(function (o) { if (o.isMesh) { o.material.clippingPlanes = [plane]; o.material.clipShadows = true; } });
 }
-function surfaceHeight(x, z) { return z > paveFront ? groundHeight(x, z) : DIRT_Y; }
+function surfaceHeight(x, z) { var paved = z > paveFront; return Math.abs(x) > WALK ? (paved ? .1 : 0) : paved ? groundHeight(x, z) : DIRT_Y; }
 function layPaving(t) {
   paveFront = NEAR_Z + 10 - Math.max(0, t - CITY_AT - .8) * PAVE_SPEED;
   pavedSide.constant = -paveFront; dirtSide.constant = paveFront;
@@ -552,6 +554,13 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     var sh = new Shape(); sh.moveTo(-width / 2, 0); sh.lineTo(width / 2, 0); sh.lineTo(0, rise); sh.closePath();
     return new ExtrudeGeometry(sh, { depth: length, bevelEnabled: false }).translate(0, 0, -length / 2);
   }
+  // the fixed frame around a door (the moving leaves are in doors.js); z is the middle, y the sill
+  function doorFrame(g, spec, material) {
+    [-1, 1].forEach(function (sd) { part(g, new BoxGeometry(.6, spec.h + .1, .18), material, spec.x + .27, spec.y + spec.h / 2, spec.z + sd * (spec.w / 2 + .08)); });
+    part(g, new BoxGeometry(.66, .24, spec.w + .5), material, spec.x + .27, spec.y + spec.h + .12, spec.z);
+    part(g, new BoxGeometry(.62, .1, spec.w + .3), material, spec.x + .28, spec.y - .03, spec.z);
+    return spec;
+  }
   // one house, built facing +x (its door wall), then turned toward the street
   function house(x, z, seed) {
     var g = new Group(), d = 7 + hash(seed, 1) * 2.5, len = 9 + hash(seed, 2) * 5, h = 4.6 + hash(seed, 3) * 1.6, rise = 3 + hash(seed, 4) * 1.6;
@@ -566,7 +575,7 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     });
     part(g, new BoxGeometry(.8, .6, len + 2), wood, 0, .95 + h + rise, 0);                // ridge beam
     for (k = 0; k < 4; k++) part(g, new BoxGeometry(.4, h, .4), wood, d / 2, .7 + h / 2, -len / 2 + .2 + k * (len - .4) / 3);    // posts
-    part(g, new BoxGeometry(.25, h * .68, 2), wood, d / 2 + .05, .7 + h * .34, 0);        // door
+    var spec = doorFrame(g, { kind: HOUSE, x: d / 2, y: 1, z: 0, w: 2.6, h: 3.25 }, wood);
     [-1, 1].forEach(function (sd) {
       part(g, new BoxGeometry(.2, 1.9, 2.1), paperGlow, d / 2 + .05, .7 + h * .56, sd * len * .32);                                   // paper windows
       part(g, new BoxGeometry(.3, 1.9, .15), wood, d / 2 + .08, .7 + h * .56, sd * len * .32);
@@ -578,15 +587,17 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
       part(g, new BoxGeometry(.34, 2.2, .16), wood, d / 2 + .08, .7 + h * .56, sd * len * .32 + 1.1);
     });
     part(g, new BoxGeometry(2, .3, len * .92), wood, d / 2 + 1.2, .85, 0);                // veranda with its own small roof
-    part(g, new BoxGeometry(3, .35, len + .6), roof, d / 2 + 1.2, .7 + h * .86, 0).rotation.z = -.3;
-    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.26, h * .8, .26), wood, d / 2 + 2.1, .4 + h * .4, (k / 3 - .5) * len * .9);
+    part(g, new BoxGeometry(3, .35, len + .6), roof, d / 2 + 1.2, Math.max(5.2, .7 + h * .88), 0).rotation.z = -.2;
+    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.26, Math.max(4.6, h * .88), .26), wood, d / 2 + 2.1, Math.max(2.4, .3 + h * .44), [-.45, -.2, .2, .45][k] * len);
     part(g, new BoxGeometry(1.1, .4, 1.6), stone, d / 2 + 2.9, .2, 0);                    // stepping stone
     bush(g, d / 2 + 2.6, 0, len * .42, 1, Math.floor(seed * 3 + 1)); bush(g, d / 2 + 2.4, 0, -len * .45, .8, Math.floor(seed * 3 + 2));
     bush(g, -d * .2, 0, len / 2 + 1.6, 1.3, Math.floor(seed * 3 + 3)); bush(g, d * .3, 0, -len / 2 - 1.5, 1.1, Math.floor(seed * 3 + 4));
     if (hash(seed, 7) < .5) part(g, new BoxGeometry(1, 2.6, 1), stone, -d / 4, .7 + h + rise * .75, len * .22);                  // chimney
     g.position.set(x, 0, z);
     g.rotation.y = (x > 0 ? Math.PI : 0) + (hash(seed, 8) - .5) * .22;
-    return raise(g, .4 + (-z - 60) / 90 + hash(seed, 9) * .6);
+    var entry = raise(g, .4 + (-z - 60) / 90 + hash(seed, 9) * .6);
+    entry.doorSpec = spec; entry.foot = { x: x, z: z, hx: d / 2 + .3, hz: len / 2 + .6 };
+    return entry;
   }
   // register a finished building; it rises at `delay` seconds and, if `until` is set later, sinks again at that time
   function raise(g, delay) {
@@ -622,7 +633,8 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
       }
     }
     part(g, new BoxGeometry(.2, 2.8, len - 2), glow, d / 2 + .05, 1.9, 0);                                                      // ground-floor shop
-    part(g, new BoxGeometry(1.4, .3, len - 1), trim, d / 2 + .7, 3.7, 0);
+    var spec = doorFrame(g, { kind: AUTO, x: d / 2, y: frontX < 20 ? .47 : .12, z: 0, w: 2.2, h: 3 }, trim);
+    part(g, new BoxGeometry(1.4, .3, len - 1), trim, d / 2 + .7, 3.95, 0);
     part(g, new CylinderGeometry(.14, .14, H, 6), trim, d / 2 - .7, H / 2, near * (len / 2 + .2));                              // drainpipe
     part(g, new BoxGeometry(d + .5, 1, len + .5), trim, 0, H + .1, 0);                                                          // parapet
     part(g, new BoxGeometry(d * .4, 3, len * .3), wall, -d * .15, H + 2, len * .2);                                             // stair house
@@ -635,7 +647,8 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     }
     g.position.set(sd * (frontX + d / 2), 0, z);
     g.rotation.y = sd > 0 ? Math.PI : 0;
-    var entry = raise(g, delay); entry.rise = 2.4;
+    var entry = raise(g, delay); entry.rise = 2.4; entry.foot = { x: sd * (frontX + d / 2), z: z, hx: d / 2, hz: len / 2 };
+    entry.doorSpec = spec;
     if (frontX < 42) entry.sign = { front: d / 2, near: near, len: len, from: frontX < 20 ? 6 : 15.5, to: H - 1.5 };
     return entry;
   }
@@ -659,7 +672,8 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     part(g, new BoxGeometry(.2, 3.6, len - 2), glow, front + .05, 2.5, 0);                                       // open shop front
     for (k = 0; k < 5; k++) part(g, new BoxGeometry(.45, h1, .4), wood, front + .15, .5 + h1 / 2, (k / 4 - .5) * (len - .6));
     part(g, new BoxGeometry(.35, .5, len), wood, front + .15, 4.55, 0);
-    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.12, 1.5, (len - 3) / 4 - .25), k % 2 ? cream : cloth, front + .5, 3.6, ((k + .5) / 4 - .5) * (len - 3));   // noren
+    var spec = doorFrame(g, { kind: SHOP, x: front, y: .5, z: -len * .125, w: 2.8, h: 3.2 }, wood);
+    for (k = 0; k < 4; k++) part(g, new BoxGeometry(.12, 1.5, (len - 3) / 4 - .25), k % 2 ? cream : cloth, front + .72, 3.95, ((k + .5) / 4 - .5) * (len - 3));   // noren
     part(g, new BoxGeometry(1.2, 1, len * .28), wood, front + .7, 1, len * .28);                                  // display bench
     [-1, 0, 1].forEach(function (c) {                                                                            // upper windows
       var wz = c * len * .31, wy = h1 + h2 * .62;
@@ -688,7 +702,8 @@ var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, e
     });
     g.position.set(sd * (18.4 + d / 2), 0, z);
     g.rotation.y = sd > 0 ? Math.PI : 0;
-    var entry = raise(g, delay);
+    var entry = raise(g, delay); entry.foot = { x: sd * (18.4 + d / 2), z: z, hx: d / 2, hz: len / 2 };
+    entry.doorSpec = spec;
     entry.sign = { front: front, near: sd < 0 ? 1 : -1, len: len, from: h1 + 1.8, to: top + rise, board: [front + 1.2, h1 + 3.2, side * (len / 2 - .6)] };
     return entry;
   }
@@ -893,22 +908,62 @@ var neons = [], glowSpots = [];
   houses.push({ group: g, delay: NEON_AT, until: Infinity, rise: 2 });
   glowSpots.push([0, 20, z + 1.2, 26, 6, "#ff5a3a"]);
 })();
+// ---- street lamps on both sides, power poles and sagging wires on the left; they follow the paving down the street
+var lampGlass = new MeshLambertMaterial({ color: 0xf2efe6, emissive: 0xffe3b0, emissiveIntensity: 0 }), lampSpots = [], wires = new Group();
+(function buildLamps() {
+  var metal = mat(0x4b4f52, STONE, { specular: 0x555555, shininess: 30 }), pole = mat(0xa7a49c, CONCRETE), box2 = mat(0x8f979b, STONE), z, sd, k;
+  function fixture(x, zz) { var g = new Group(); g.position.set(x, .4, zz); return g; }
+  function add(g, geometry, material, x, y, zz) { var m = new Mesh(geometry, material); m.position.set(x, y, zz); g.add(m); return m; }
+  function stand(g) {
+    bake(g); g.visible = false; scene.add(g);
+    houses.push({ group: g, delay: CITY_AT + 1.4 + (NEAR_Z - g.position.z) / PAVE_SPEED, until: Infinity, rise: .9 });
+  }
+  for (k = 0, z = -58; z > -430; k++, z -= 30) for (sd = -1; sd < 2; sd += 2) {
+    var lz = z - (sd > 0 ? 13 : 0); if (Math.abs(lz + 94) < 13 || Math.abs(lz + 112) < 4 || Math.abs(lz + 190) < 5) continue;
+    var g = fixture(sd * 13.75, lz);
+    add(g, new CylinderGeometry(.13, .2, 13, 8), metal, 0, 6.5, 0); add(g, new CylinderGeometry(.32, .38, .9, 10), metal, 0, .45, 0);
+    add(g, new CylinderGeometry(.08, .1, 3.2, 6), metal, -sd * 1.5, 13.2, 0).rotation.z = sd * (Math.PI / 2 - .2);
+    add(g, new BoxGeometry(1.7, .22, .6), metal, -sd * 3.4, 13.62, 0); add(g, new BoxGeometry(1.4, .1, .46), lampGlass, -sd * 3.4, 13.47, 0);
+    stand(g); lampSpots.push([sd * 10.35, 13.8, lz]);
+  }
+  var tops = [];
+  for (z = -46; z > -440; z -= 47) {
+    if (Math.abs(z + 93) < 12) z = -107.5;
+    var p = fixture(-14.2, z); tops.push(z);
+    add(p, new CylinderGeometry(.2, .32, 19, 10), pole, 0, 9.5, 0);
+    [16.2, 18].forEach(function (y) { add(p, new BoxGeometry(3.4, .18, .18), metal, 0, y, 0); [-1.5, -.5, .5, 1.5].forEach(function (x) { add(p, new CylinderGeometry(.09, .11, .34, 7), box2, x, y + .25, 0); }); });
+    add(p, new CylinderGeometry(.55, .55, 1.7, 12), box2, .75, 14, 0); add(p, new BoxGeometry(.5, .8, .4), box2, .4, 5, 0);                 // transformer, meter
+    stand(p);
+  }
+  var line = new LineBasicMaterial({ color: 0x1c1d20 });
+  tops.slice(1).forEach(function (z1, i) {
+    var z0 = tops[i];
+    [[-1.5, 18.4], [-.5, 18.4], [1.5, 18.4], [-1.5, 16.6], [.5, 16.6], [1.5, 16.6]].forEach(function (w, n) {
+      var pts = []; for (var j = 0; j <= 12; j++) { var u = j / 12; pts.push(new Vector3(-14.2 + w[0], w[1] + .4 - (1.2 + n * .12) * 4 * u * (1 - u), z0 + (z1 - z0) * u)); }
+      wires.add(new Line(new BufferGeometry().setFromPoints(pts), line));
+    });
+  });
+  scene.add(wires);
+})();
 // light around every sign, and its colour spilled on the ground below
 var glowMap = (function () {
   var cv = document.createElement("canvas"); cv.width = cv.height = 128;
   radial(cv.getContext("2d"), 64, 64, 64, [[0, "255,255,255,.75"], [.3, "255,255,255,.32"], [.65, "255,255,255,.08"], [1, "255,255,255,0"]]);
   return new CanvasTexture(cv);
 })();
-function glowLayer(place) {
+function glowLayer(place, glowSpots) {
   var m = new InstancedMesh(new PlaneGeometry(1, 1), new MeshBasicMaterial({ map: glowMap, blending: AdditiveBlending, transparent: true, depthWrite: false, fog: false, opacity: 0 }), glowSpots.length);
   var o = new Object3D();
   glowSpots.forEach(function (p, i) { o.rotation.set(0, 0, 0); place(o, p); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, new Color(p[5])); });
   m.renderOrder = 2; m.frustumCulled = false; scene.add(m); return m.material;
 }
-var airGlow = glowLayer(function (o, p) { o.position.set(p[0], p[1], p[2]); o.scale.set(p[3] * 1.8 + 4, p[4] * 1.25 + 4, 1); });
+var airGlow = glowLayer(function (o, p) { o.position.set(p[0], p[1], p[2]); o.scale.set(p[3] * 1.8 + 4, p[4] * 1.25 + 4, 1); }, glowSpots);
 var groundGlow = glowLayer(function (o, p) {
   o.position.set(p[0] * .72, .55, p[2] + 3); o.rotation.x = -Math.PI / 2; o.scale.set(p[3] + 17, 30, 1);
-});
+}, glowSpots);
+lampSpots.forEach(function (p) { p.push(1, 1, "#ffdca4"); });
+var lampAir = glowLayer(function (o, p) { o.position.set(p[0], p[1], p[2] + .5); o.scale.set(4.5, 4.5, 1); }, lampSpots);
+var lampPool = glowLayer(function (o, p) { o.position.set(p[0] * 1.12, .56, p[2]); o.rotation.x = -Math.PI / 2; o.scale.set(19, 24, 1); }, lampSpots);
 
 var mists = [], mistTime = { value: 0 };
 function buildMist(z, height, opacity, speed, seed) {
@@ -962,15 +1017,30 @@ scene.add(surface(400, 300, function (u, v) {                // rows are packed 
   return [x, 0, z, meadow.clone().multiplyScalar(k)];
 }));
 
+// ---- quality: when frames take too long, draw fewer pixels and lighter shadows; recover when there is room again
+var QUALITY = [{ ratio: 2, shadow: 4096, every: 3 }, { ratio: 1.5, shadow: 2048, every: 5 }, { ratio: 1, shadow: 2048, every: 8 }, { ratio: .75, shadow: 1024, every: 14 }];
+var quality = 0, frameMs = 16, watch = 0, raises = 0;
+function pixelRatio() { return Math.min(window.devicePixelRatio, QUALITY[quality].ratio); }
+function setQuality(q) {
+  quality = q;
+  if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+  sun.shadow.mapSize.set(QUALITY[q].shadow, QUALITY[q].shadow); renderer.shadowMap.needsUpdate = true; watch = 0; resize();
+}
+function watchSpeed(ms) {
+  if (ms > 250) return;                                    // the tab was hidden
+  frameMs += (ms - frameMs) * .04; watch += ms;
+  if (watch > 3000 && frameMs > 22 && quality < QUALITY.length - 1) setQuality(quality + 1);
+  else if (watch > 12000 && frameMs < 17.5 && quality > 0 && raises < 2) { raises++; setQuality(quality - 1); }      // at most twice, so it never swings back and forth
+}
 function resize() {
   var w = window.innerWidth, h = window.innerHeight, k = Math.max(w / REF.w, h / REF.h);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setPixelRatio(pixelRatio());
   renderer.setSize(w, h);
   camera.aspect = w / h;
   camera.fov = 2 * Math.atan(h / 2 / (REF.focal * k)) * 180 / Math.PI;
   camera.setViewOffset(w, h, 0, -(REF.horizon - REF.h / 2) * k, w, h);     // lens shift: horizon low, verticals stay upright
   camera.updateProjectionMatrix();
-  if (stars) stars.material.uniforms.scale.value = Math.min(window.devicePixelRatio, 2) * Math.max(.8, Math.min(1.5, k));
+  if (stars) stars.material.uniforms.scale.value = pixelRatio() * Math.max(.8, Math.min(1.5, k));
   renderer.render(scene, camera);
 }
 window.addEventListener("resize", resize);
@@ -1126,7 +1196,12 @@ function nextSpeed() {                                     // fast forward: day 
 function setPaused(v, growthToo) { paused = v; if (growthToo || !v) held = v; playBtn.textContent = v ? "Play" : "Pause"; }
 var shadowKey = "", frames = 0;
 function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+var doors = createDoors({ scene: scene, houses: houses, smooth: smooth, bake: bake, wood: mat(0x6b4c33, WOOD), darkWood: mat(0x46301f, WOOD), metal: mat(0x8d9296, STONE, { specular: 0x666666, shininess: 40 }), paper: paperGlow, glass: windowGlow });
+var people = createPeople({ scene: scene, houses: houses, hash: hash, ways: WAYS, townAt: TOWN_AT, cityAt: CITY_AT, paveFront: function () { return paveFront; },
+  doors: function () { return doors.list; }, stepDoors: doors.step });
+var lastAge = -1, toSun = new Vector3();
 function tick(now) {
+  watchSpeed(now - last);
   var dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now;
   if (!paused) tod = (tod + dt * speed / DAY_SECONDS) % 1;
   if (!held) age += dt * speed;
@@ -1136,7 +1211,7 @@ function tick(now) {
     h.group.visible = p > 0 && gone < 1; h.group.scale.y = Math.max(.001, (1 - Math.pow(1 - p, 3)) * (1 - gone * gone));
   });
   var key = tod + "/" + Math.min(t, 60);                     // redraw shadows only while something moves, and then on every third frame
-  if (key !== shadowKey && frames++ % 3 === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = true; }
+  if (key !== shadowKey && frames++ % QUALITY[quality].every === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = true; }
   neons.forEach(function (n) { var p = clamp01((t - n.delay) / .45); n.group.visible = p > 0; n.group.scale.y = Math.max(.001, p); });
   layPaving(t);
   cityGround.opacity = smooth(CITY_AT, CITY_AT + 5, t);
@@ -1147,6 +1222,12 @@ function tick(now) {
     m.emissiveIntensity = 1.02 * evening * f;
   });
   gateFace.emissiveIntensity = evening; bulbs.emissiveIntensity = .05 + evening * (still ? 1 : .85 + .15 * Math.sin(now / 260));
+  wires.visible = t > CITY_AT + 11;
+  var lampsOn = smooth(CITY_AT + 9, CITY_AT + 13, t) * evening;
+  lampGlass.emissiveIntensity = evening; lampAir.opacity = .6 * lampsOn; lampPool.opacity = .24 * lampsOn;
+  people.look(toSun.subVectors(sun.position, sun.target.position).normalize(), Math.min(1, sun.intensity / 2.2), evening);
+  if (Math.abs(t - lastAge) > 1.5) people.settle(t); else if (!held && !still) people.step(dt * speed, t);
+  lastAge = t; doors.look(evening); doors.update();
   airGlow.opacity = .28 * evening * on; groundGlow.opacity = .3 * evening * on;
   beacon.emissiveIntensity = lit * (still ? 1 : .15 + 1.6 * smooth(.2, .8, Math.sin(now / 480)));
   mistTime.value = still ? 0 : now / 1000;
@@ -1170,6 +1251,6 @@ scene.traverse(function (o) {                             // everything solid ta
   o.receiveShadow = true;
   if (o.geometry.type !== "BufferGeometry" && o.geometry.type !== "PlaneGeometry") o.castShadow = true;
 });
-window.__fuji3d = { scene: scene, ways: WAYS, pin: function (v, seconds) { setPaused(true); tod = v % 1; if (seconds !== undefined) { age = seconds; held = true; } } };   // test hook: freeze time of day and growth (seconds)
+window.__fuji3d = { scene: scene, ways: WAYS, people: people, doors: doors, camera: camera, quality: function () { return [quality, frameMs]; }, pin: function (v, seconds) { setPaused(true); tod = v % 1; if (seconds !== undefined) { age = seconds; held = true; } } };   // test hook: freeze time of day and growth (seconds)
 setPaused(paused);
 requestAnimationFrame(tick);

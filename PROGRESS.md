@@ -24,7 +24,11 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Added — step 7: neon.** From about 45 seconds, projecting signs (weathered lightboxes and neon tubes in metal frames, sunlit by day, lit from inside at night) with real words, wooden shop boards, and the red Kabukicho gate (the torii stays behind it); they light up and colour the street at night, one circuit flickers. Uses the embedded "FujiKanji" font (`prototype3d/font.css`, a copy: keep it in step with `src/style.css`).
 - **Changed — pavement:** paving blocks, kerb stones, guidance blocks, gutters, railings, manhole covers, dropped kerbs at the crossing, bicycle lanes. `WAYS` in `prototype3d/main.js` lists the strips kept free for people and bicycles, `groundHeight(x, z)` the surface under them.
 - **Changed — the road grows too:** a sandy dirt road with cart ruts in the village, wider and more trodden in the town; paving, railings and markings roll out from near to far when the tall buildings rise. `WAYS.height` gives the right surface at every stage.
-- **Next:** street lamps, people, cars, one step at a time. Decide after that whether to move the whole app to 3D.
+- **Added — step 8: street life** (`prototype3d/people.js`): villagers and carriers on the dirt road, pedestrians and cyclists in the city, with jointed walking and pedalling; they come out of doors, keep apart, use the crossing, and bicycles give way there. Street lamps, power poles and wires.
+- **Added — doors on every building** (`prototype3d/doors.js`): sliding wood-and-paper, lattice glass and automatic glass doors that open for people, with a room behind them. `prototype3d/routes.js` finds the way from each door to the street between the buildings.
+- **Changed — more natural people:** shaped bodies and faces, seven outfits, cloth folds and kimono patterns, heel-to-toe steps, turning shoulders; detailed bicycles.
+- **Added — automatic quality:** four levels of resolution and shadow detail, chosen from the measured frame time.
+- **Next:** cars and traffic lights, one step at a time. Decide after that whether to move the whole app to 3D.
 
 
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)
