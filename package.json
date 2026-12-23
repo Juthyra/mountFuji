@@ -10,6 +10,7 @@
     "dev": "vite",
     "dev:3d": "vite --config prototype3d/vite.config.js",
     "build:3d": "vite build --config prototype3d/vite.config.js",
+    "test:3d": "npm run build:3d && node tests/proto3d.js",
     "build": "node scripts/build.js",
     "build:check": "node scripts/build.js --check",
     "test:weather": "node tests/weather.js",

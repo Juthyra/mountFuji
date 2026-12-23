@@ -6,7 +6,9 @@ import {
   MeshBasicMaterial, InstancedMesh, ConeGeometry, CylinderGeometry, IcosahedronGeometry, Object3D, CanvasTexture, SRGBColorSpace, DoubleSide
 } from "three";
 import { createPeople } from "./people.js";
+import { createVehicles } from "./vehicles.js";
 import { createDoors, HOUSE, SHOP, AUTO } from "./doors.js";
+import { createClock, TOWN_AT, CITY_AT, NEON_AT } from "./clock.js";
 
 var REF = { w: 1600, h: 900, horizon: 592, focal: 1236 };
 var EYE = 12, DIST = 2000;                        // camera height and distance to the mountain
@@ -503,7 +505,7 @@ function sweptBeam(halfWidth, bottom, thickness, sag, depth, z, material) {
 })();
 
 // ---- the village: wooden houses along both sides of the street, rising one after another ----
-var houses = [], NEON_AT = 45, CITY_AT = 27, TOWN_AT = 12;                    // seconds after the start when the town begins to replace the village
+var houses = [];                                     // every building; delay and until are growth units (see clock.js)
 // city windows: some stay dark, some light up warm or cool white in the evening; red warning lights blink on the tallest roofs
 var glassDark = mat(0x222e3a, GLASS);
 var glassWarm = mat(0x26323d, GLASS, { emissive: 0xffc873, emissiveIntensity: 0 });
@@ -1180,32 +1182,33 @@ function setTime(tod) {
   slider.value = Math.round(tod * 1000);
 }
 
-// ---- time passing: the houses rise once, the day keeps turning ----
-var DAY_SECONDS = 30;
+// ---- time passing: the houses rise once, the day and the seasons keep turning (clock.js) ----
 var still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 var slider = document.getElementById("tod"), playBtn = document.getElementById("play");
-var tod = .5, paused = still, last = performance.now();
-var held = false, age = still ? 1e9 : 0;                  // age: seconds of growth; held: growth is paused too
-var SPEEDS = [1, 2, 4, 8], speed = 1, speedBtn = document.getElementById("speed");
+var clock = createClock(.5, still ? 1e9 : 0), paused = still, last = performance.now();
+var held = false;                                          // held: growth is paused too
+var SPEEDS = [1, 2, 4, 8], HOLD_SPEED = 8, speed = 1, holding = false, speedBtn = document.getElementById("speed");
+function speedNow() { return holding ? HOLD_SPEED : speed; }
+function showSpeed() { speedBtn.textContent = "\u25B6\u25B6 " + speedNow() + "\u00D7"; speedBtn.classList.toggle("on", speedNow() > 1); }
+function hold(on) { if (holding !== on) { holding = on; showSpeed(); } }
 function nextSpeed() {                                     // fast forward: day and growth together
   speed = SPEEDS[(SPEEDS.indexOf(speed) + 1) % SPEEDS.length];
-  speedBtn.textContent = "\u25B6\u25B6 " + speed + "\u00D7";
-  speedBtn.classList.toggle("on", speed > 1);
+  showSpeed();
   if (paused && speed > 1) setPaused(false);
 }
 function setPaused(v, growthToo) { paused = v; if (growthToo || !v) held = v; playBtn.textContent = v ? "Play" : "Pause"; }
 var shadowKey = "", frames = 0;
 function clamp01(v) { return Math.min(1, Math.max(0, v)); }
+var vehicles = createVehicles({ scene: scene, houses: houses, bake: bake, hash: hash, cityAt: CITY_AT, glowMap: glowMap, glass: mat(0x1b242c, GLASS), peopleOnRoad: function () { return people.onRoad(); } });
 var doors = createDoors({ scene: scene, houses: houses, smooth: smooth, bake: bake, wood: mat(0x6b4c33, WOOD), darkWood: mat(0x46301f, WOOD), metal: mat(0x8d9296, STONE, { specular: 0x666666, shininess: 40 }), paper: paperGlow, glass: windowGlow });
 var people = createPeople({ scene: scene, houses: houses, hash: hash, ways: WAYS, townAt: TOWN_AT, cityAt: CITY_AT, paveFront: function () { return paveFront; },
-  doors: function () { return doors.list; }, stepDoors: doors.step });
+  doors: function () { return doors.list; }, stepDoors: doors.step, mayWalk: vehicles.driving.mayWalk, bicycleRoom: vehicles.driving.bicycleRoom });
 var lastAge = -1, toSun = new Vector3();
 function tick(now) {
   watchSpeed(now - last);
   var dt = Math.min(.1, Math.max(0, (now - last) / 1000)); last = now;
-  if (!paused) tod = (tod + dt * speed / DAY_SECONDS) % 1;
-  if (!held) age += dt * speed;
-  var t = age;
+  clock.advance(dt * speedNow(), !paused, !held);
+  var t = clock.age, tod = clock.tod;
   houses.forEach(function (h) {
     var p = clamp01((t - h.delay) / h.rise), gone = clamp01((t - h.until) / .9);
     h.group.visible = p > 0 && gone < 1; h.group.scale.y = Math.max(.001, (1 - Math.pow(1 - p, 3)) * (1 - gone * gone));
@@ -1226,8 +1229,8 @@ function tick(now) {
   var lampsOn = smooth(CITY_AT + 9, CITY_AT + 13, t) * evening;
   lampGlass.emissiveIntensity = evening; lampAir.opacity = .6 * lampsOn; lampPool.opacity = .24 * lampsOn;
   people.look(toSun.subVectors(sun.position, sun.target.position).normalize(), Math.min(1, sun.intensity / 2.2), evening);
-  if (Math.abs(t - lastAge) > 1.5) people.settle(t); else if (!held && !still) people.step(dt * speed, t);
-  lastAge = t; doors.look(evening); doors.update();
+  if (Math.abs(t - lastAge) > 1.5) { people.settle(t); vehicles.settle(t); } else if (!held && !still) { people.step(dt * speedNow(), t); vehicles.step(dt * speedNow(), t); }
+  lastAge = t; vehicles.look(evening); doors.look(evening); doors.update();
   airGlow.opacity = .28 * evening * on; groundGlow.opacity = .3 * evening * on;
   beacon.emissiveIntensity = lit * (still ? 1 : .15 + 1.6 * smooth(.2, .8, Math.sin(now / 480)));
   mistTime.value = still ? 0 : now / 1000;
@@ -1235,22 +1238,29 @@ function tick(now) {
   renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
-function replay() { if (!still) { age = 0; held = false; } }
-slider.addEventListener("input", function () { setPaused(true); tod = slider.value / 1000 % 1; });
+function restart() { if (!still) { clock.restart(); setPaused(false); } }
+slider.addEventListener("input", function () { setPaused(true); clock.tod = slider.value / 1000 % 1; });
 playBtn.addEventListener("click", function () { setPaused(!paused, true); });
 speedBtn.addEventListener("click", nextSpeed);
+document.getElementById("restart").addEventListener("click", restart);
 window.addEventListener("keydown", function (e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.code === "KeyR") replay();
+  if (e.key === "Shift") hold(true);
+  else if (e.code === "KeyR") restart();
   else if (e.code === "KeyF" && !e.repeat) nextSpeed();
   else if (e.code === "Space" && e.target.tagName !== "BUTTON") { e.preventDefault(); setPaused(!paused, true); }
 });
-renderer.domElement.addEventListener("click", replay);
+window.addEventListener("keyup", function (e) { if (e.key === "Shift") hold(false); });
+// press and hold anywhere on the scene to fast-forward, as in the 2D version
+renderer.domElement.addEventListener("pointerdown", function (e) { if (e.button === 0) hold(true); });
+renderer.domElement.addEventListener("contextmenu", function (e) { e.preventDefault(); });      // a long press on a phone
+["pointerup", "pointercancel", "blur"].forEach(function (name) { window.addEventListener(name, function () { hold(false); }); });
 scene.traverse(function (o) {                             // everything solid takes shadows; the gate and kerbs also cast them
   if (!o.isMesh || !o.material.isMeshLambertMaterial && !o.material.isMeshPhongMaterial) return;
   o.receiveShadow = true;
   if (o.geometry.type !== "BufferGeometry" && o.geometry.type !== "PlaneGeometry") o.castShadow = true;
 });
-window.__fuji3d = { scene: scene, ways: WAYS, people: people, doors: doors, camera: camera, quality: function () { return [quality, frameMs]; }, pin: function (v, seconds) { setPaused(true); tod = v % 1; if (seconds !== undefined) { age = seconds; held = true; } } };   // test hook: freeze time of day and growth (seconds)
+window.__fuji3d = { scene: scene, ways: WAYS, people: people, vehicles: vehicles, doors: doors, camera: camera, quality: function () { return [quality, frameMs]; }, clock: clock, createClock: createClock, speed: speedNow,
+  pin: function (v, growthUnits, year) { setPaused(true); clock.tod = v % 1; if (growthUnits !== undefined) { clock.age = growthUnits; held = true; } if (year !== undefined) clock.year = year; } };   // test hook: freeze time of day, growth and season
 setPaused(paused);
 requestAnimationFrame(tick);

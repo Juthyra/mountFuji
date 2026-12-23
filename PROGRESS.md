@@ -28,7 +28,13 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Added — doors on every building** (`prototype3d/doors.js`): sliding wood-and-paper, lattice glass and automatic glass doors that open for people, with a room behind them. `prototype3d/routes.js` finds the way from each door to the street between the buildings.
 - **Changed — more natural people:** shaped bodies and faces, seven outfits, cloth folds and kimono patterns, heel-to-toe steps, turning shoulders; detailed bicycles.
 - **Added — automatic quality:** four levels of resolution and shadow detail, chosen from the measured frame time.
-- **Next:** cars and traffic lights, one step at a time. Decide after that whether to move the whole app to 3D.
+- **Added — one clock** (`prototype3d/clock.js`) for time of day, season and growth. Growth now takes 3 minutes (was about 50 s), a day 30 s, a year 80 s; seasons are counted but not drawn yet.
+- **Changed — controls as in the 2D version:** press and hold the scene (or Shift) for 8x; a click no longer restarts, there is a Restart button (and R).
+- **Added — step 9: traffic** (`prototype3d/driving.js` rules, `prototype3d/vehicles.js` drawing): sedans, hatchbacks, SUVs, kei cars, taxis and buses that follow each other, brake lights, headlights at night, and traffic lights. People start crossing only on the walk signal; bicycles stop at red.
+- **Fixed — two people could come out of the same door at the same moment** and overlap.
+- **Added — `npm run test:3d`** (also a CI job, `proto3d`): every era draws, clock timing, controls, and ten simulated minutes of traffic, people and bicycles with every safety counter at 0.
+- Known limits: at 1600x900 on a retina screen (M1) the automatic quality settles on the third of four levels; it did so before traffic too.
+- **Next (all on this branch, one PR to `main` when it is finished):** seasons and labels, sound, weather, megacity and landmarks, then the switch from 2D to 3D.
 
 
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)

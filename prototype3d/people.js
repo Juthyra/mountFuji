@@ -295,8 +295,9 @@ export function createPeople(ctx) {
   }
   function plan(a) { a.cross = !a.old && rand() < .4 ? [-85.4, -90.6, -96, -101.2][Math.floor(rand() * 4)] + (rand() - .5) : null; }
   var route = createRoutes({ houses: ctx.houses, townAt: TOWN_AT, cityAt: CITY_AT });
-  function openDoors(t, side) {
-    return doors().filter(function (d) { return d.from < t && d.to > t + 2 && d.z < -44 && (!side || d.x * side > 0) && route(d, t); });
+  function openDoors(t, side) {                     // doors nobody else is using: two people never share a doorway
+    var used = agents.filter(function (a) { return a.on && a.door; }).map(function (a) { return a.door; });
+    return doors().filter(function (d) { return used.indexOf(d) < 0 && d.from < t && d.to > t + 2 && d.z < -44 && (!side || d.x * side > 0) && route(d, t); });
   }
   function enter(a, t) {                            // step out of a door
     var list = openDoors(t); if (!list.length) return;
@@ -340,7 +341,7 @@ export function createPeople(ctx) {
       if (a.turned && a.leg < 1 && Math.abs(Math.abs(a.door.x) - Math.abs(a.x)) < 3.4 && Math.abs(a.door.z - a.z) < 2) a.door.call = .4;
     } else if (a.state === "look") {                // stop at a shop window for a while
       a.pause -= dt; gx = a.side; gz = 0; slow = Math.abs(a.x) < 16.55 ? .5 : 0; if (a.pause < 0) a.state = "walk";
-    } else if (a.state === "wait") { gx = -a.side; gz = 0; slow = 0; if (!busyLane(a.z)) { a.state = "cross"; a.side *= -1; } }
+    } else if (a.state === "wait") { gx = -a.side; gz = 0; slow = 0; if (ctx.mayWalk() && !busyLane(a.z)) { a.state = "cross"; a.side *= -1; a.cruise = Math.max(a.cruise, 2.7); } }
     else if (a.state === "cross") { gx = lx > a.x ? 1 : -1; gz = (a.cross - a.z) * .6; if (Math.abs(lx - a.x) < .5) { a.state = "walk"; a.cross = null; } }
     else {
       gx = (lx - a.x) * .55; gz = a.dir;
@@ -371,6 +372,7 @@ export function createPeople(ctx) {
     var gap = 99;
     riders.forEach(function (o) { var d = (o.z - r.z) * r.side; if (o !== r && o.on && o.side === r.side && d > 0) gap = Math.min(gap, d - 4.2); });
     agents.forEach(function (a) { if (a.on && a.state === "cross" && a.x * r.side > 6.5 && a.x * r.side < 13) { var d = (a.z - r.z) * r.side; if (d > 0) gap = Math.min(gap, d - 3); } });
+    gap = Math.min(gap, ctx.bicycleRoom(r.side, r.z));
     var goal = r.cruise * between(0, 1, gap / 7); r.speed += (goal - r.speed) * Math.min(1, dt * (goal < r.speed ? 5 : 1.4));
     r.z += r.side * r.speed * dt; r.phase += r.speed * dt / WHEEL; r.x = r.side * (9.85 + Math.sin(r.phase * .11 + r.id) * .22);
     if (r.side < 0 && r.z < FAR) { r.side = 1; r.yaw = 0; } else if (r.side > 0 && r.z > -21) { r.on = false; r.side = -1; }
@@ -417,6 +419,7 @@ export function createPeople(ctx) {
     });
     shadows.instanceMatrix.needsUpdate = true;
   }
+  function onRoad() { return agents.some(function (a) { return a.on && a.state === "cross" && Math.abs(a.x) < 11; }); }       // someone is on the car lanes or the bicycle lanes
   function look(sun, daylight, night) {             // sun: vector toward the light
     var flat = Math.hypot(sun.x, sun.z); sunYaw = Math.atan2(sun.x, sun.z); sunLen = between(1.3, 8, 3 * flat / Math.max(.05, sun.y));
     shadows.material.opacity = .25 + .5 * daylight; lampOn.value = night;
@@ -428,5 +431,5 @@ export function createPeople(ctx) {
     bikes.forEach(function (r) { on.forEach(function (a) { if (Math.abs(a.x - r.x) < .8) hit = Math.min(hit, Math.max(0, Math.abs(a.z - r.z) - 1.55)); }); bikes.forEach(function (o) { if (o !== r && o.side === r.side) hit = Math.min(hit, Math.abs(o.z - r.z) - 3); }); });
     return { people: on.length, old: on.filter(function (a) { return a.old; }).length, crossing: on.filter(function (a) { return a.state === "cross"; }).length, bikes: bikes.length, closest: min, bikeGap: hit, offPavement: off };
   }
-  return { route: route, step: step, settle: settle, look: look, stats: stats, agents: agents, riders: riders };
+  return { route: route, step: step, settle: settle, look: look, onRoad: onRoad, stats: stats, agents: agents, riders: riders };
 }
