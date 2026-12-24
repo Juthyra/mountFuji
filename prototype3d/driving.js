@@ -7,7 +7,8 @@ var PHASES = [["go", 20], ["yellow", 3], ["clear", 1.5], ["walk", 8], ["flash", 
 var KINDS = {
   car:  { v0: [14, 19], a: 3.2, b: 4.6, T: 1.05, s0: 2.4 },
   taxi: { v0: [15, 20], a: 3.6, b: 4.8, T: .95, s0: 2.2 },
-  bus:  { v0: [11, 14], a: 2.2, b: 3.8, T: 1.3, s0: 3 }
+  bus:  { v0: [11, 14], a: 2.2, b: 3.8, T: 1.3, s0: 3 },
+  bike: { v0: [15, 20], a: 4, b: 5, T: 1.1, s0: 2.2 }
 };
 var LANE = 4.4, STEP = .05;
 // for each side: where it enters and leaves, the stop line, and the zebra crossing, all as progress p

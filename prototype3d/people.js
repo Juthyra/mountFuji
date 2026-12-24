@@ -25,7 +25,7 @@ function merge(parts) {                            // parts: [geometry, limb, co
   return geo;
 }
 // a smooth body part: a skin stretched over elliptical rings [y, half width, half depth, centre x, centre z], listed from bottom to top
-function loft(rings, seg) {
+export function loft(rings, seg) {
   var pos = [], idx = [], n = seg || 10, i, j;
   rings.forEach(function (r) { for (i = 0; i < n; i++) { var a = i / n * Math.PI * 2; pos.push((r[3] || 0) + Math.sin(a) * r[1], r[0], (r[4] || 0) + Math.cos(a) * r[2]); } });
   for (j = 0; j < rings.length - 1; j++) for (i = 0; i < n; i++) {
@@ -33,7 +33,7 @@ function loft(rings, seg) {
   }
   var g = new BufferGeometry(); g.setAttribute("position", new Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); return g;
 }
-function rod(a, b, r, r2, seg) {                   // a round bar between two points
+export function rod(a, b, r, r2, seg) {                   // a round bar between two points
   var d = new Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]), len = d.length();
   return new CylinderGeometry(r2 || r, r, len, seg || 6).applyQuaternion(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), d.normalize()))
     .translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);

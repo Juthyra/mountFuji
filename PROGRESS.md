@@ -32,6 +32,9 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - **Changed — controls as in the 2D version:** press and hold the scene (or Shift) for 8x; a click no longer restarts, there is a Restart button (and R).
 - **Added — step 9: traffic** (`prototype3d/driving.js` rules, `prototype3d/vehicles.js` drawing): sedans, hatchbacks, SUVs, kei cars, taxis and buses that follow each other, brake lights, headlights at night, and traffic lights. People start crossing only on the walk signal; bicycles stop at red.
 - **Changed — realistic cars** (`prototype3d/carBody.js`): curved bodies with wheel arches, wrap-around lamps, see-through windows with seats and a driver, turning alloy wheels, paint that mirrors the sky, everyday colours, yellow plates on kei cars. The nose dips when braking and cars drift slightly within their lane.
+- **Changed — realistic buses** (`prototype3d/busBody.js`): rounded shell with real window openings, seats, poles, passengers and a driver, a lit cabin at night, destination boards (12 富士駅前), arm mirrors, steel wheels. The doors are now on the kerb side.
+- **Added — motorcycles and scooters with riders** (`prototype3d/motorbike.js`): they follow the same driving rules, lean as they drift within the lane, and the rider puts the left foot down when stopped.
+- **Fixed — vehicles driving away lifted the nose while braking** instead of dipping it.
 - **Fixed — two people could come out of the same door at the same moment** and overlap.
 - **Added — `npm run test:3d`** (also a CI job, `proto3d`): every era draws, clock timing, controls, and ten simulated minutes of traffic, people and bicycles with every safety counter at 0.
 - Known limits: at 1600x900 on a retina screen (M1) the automatic quality settles on the third of four levels; it did so before traffic too.

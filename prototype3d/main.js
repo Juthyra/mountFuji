@@ -1208,7 +1208,7 @@ function nextSpeed() {                                     // fast forward: day 
 function setPaused(v, growthToo) { paused = v; if (growthToo || !v) held = v; playBtn.textContent = v ? "Play" : "Pause"; }
 var shadowKey = "", frames = 0;
 function clamp01(v) { return Math.min(1, Math.max(0, v)); }
-var vehicles = createVehicles({ scene: scene, houses: houses, bake: bake, hash: hash, cityAt: CITY_AT, glowMap: glowMap, glass: mat(0x1b242c, GLASS), carGlass: mat(0x141b20, GLASS, { transparent: true, opacity: .62 }), paint: mat(0xffffff, CARPAINT, { specular: 0x777777, shininess: 90 }), peopleOnRoad: function () { return people.onRoad(); } });
+var vehicles = createVehicles({ scene: scene, houses: houses, bake: bake, hash: hash, cityAt: CITY_AT, glowMap: glowMap, carGlass: mat(0x141b20, GLASS, { transparent: true, opacity: .62 }), paint: mat(0xffffff, CARPAINT, { specular: 0x777777, shininess: 90 }), peopleOnRoad: function () { return people.onRoad(); } });
 var doors = createDoors({ scene: scene, houses: houses, smooth: smooth, bake: bake, wood: mat(0x6b4c33, WOOD), darkWood: mat(0x46301f, WOOD), metal: mat(0x8d9296, STONE, { specular: 0x666666, shininess: 40 }), paper: paperGlow, glass: windowGlow });
 var people = createPeople({ scene: scene, houses: houses, hash: hash, ways: WAYS, townAt: TOWN_AT, cityAt: CITY_AT, paveFront: function () { return paveFront; },
   doors: function () { return doors.list; }, stepDoors: doors.step, mayWalk: vehicles.driving.mayWalk, bicycleRoom: vehicles.driving.bicycleRoom });

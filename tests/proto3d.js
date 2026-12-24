@@ -83,6 +83,10 @@ function colours(buffer) {
   });
   console.log("     " + JSON.stringify(drive));
   check("traffic flows", drive.passed > 60 && drive.starts.total > 20, `${drive.passed} vehicles passed the lights, ${drive.starts.total} people crossed`);
+  const kinds = await page.evaluate(() => {
+    const out = {}; window.__fuji3d.vehicles.driving.list.forEach((c) => { if (c.on) out[c.kind] = (out[c.kind] || 0) + 1; }); return out;
+  });
+  check("every kind of vehicle is out", ["car", "taxi", "bus", "bike"].every((k) => kinds[k] > 0), JSON.stringify(kinds));
   for (const k of ["overlaps", "redRuns", "peopleHit", "hardBrakes"]) check(`traffic: ${k} is 0`, drive[k] === 0, String(drive[k]));
   check("people start only on the walk signal", drive.starts.offWalk === 0, String(drive.starts.offWalk));
 

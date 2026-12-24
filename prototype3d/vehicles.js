@@ -1,24 +1,23 @@
-/* Cars, taxis, buses and the traffic lights, drawn from what driving.js decides.
+/* Cars, taxis, buses, motorcycles and the traffic lights, drawn from what driving.js decides.
    createVehicles(ctx) returns { step(dt, t), settle(t), look(evening), driving }. Vehicles are built facing +z, standing on y = 0;
    each body type is one set of instanced meshes, so the whole fleet costs a few draw calls per type. */
 import {
-  AdditiveBlending, BoxGeometry, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DynamicDrawUsage, ExtrudeGeometry, Float32BufferAttribute, Group, InstancedMesh, Mesh,
-  Euler, Matrix4, MeshBasicMaterial, MeshPhongMaterial, Object3D, PlaneGeometry, Quaternion, Shape, Vector3
+  AdditiveBlending, BufferGeometry, CanvasTexture, Color, CylinderGeometry, DynamicDrawUsage, Float32BufferAttribute, Group, InstancedMesh, Mesh,
+  Euler, Matrix4, MeshBasicMaterial, MeshPhongMaterial, Object3D, PlaneGeometry, Quaternion, SRGBColorSpace, Vector3
 } from "three";
 import { createDriving } from "./driving.js";
 import { CARS, WHEEL, box, carParts, wheelParts } from "./carBody.js";
+import { BUS, busParts, busWheelParts, paintBoard } from "./busBody.js";
+import { BIKES, bikeParts, bikeWheelParts } from "./motorbike.js";
 
-var ROAD_Y = .15, BUS_WHEEL = .86;
-var TYPES = Object.assign({ bus: { length: 18, width: 4.4, base: 5.4 } }, CARS);
+var ROAD_Y = .15;
+var TYPES = Object.assign({ bus: BUS, taxi: CARS.sedan }, CARS, BIKES);
+// lamps for the evening glow: distance from the middle, height in front, height behind
+var LAMPS = { car: [.45, 1.3, 1.4], bus: [.68, 1.45, 1.55], moto: [0, 1.7, 1.45], scooter: [0, 1.94, 1.18] };
 // what people really drive: mostly white, black, silver and grey, a few muted colours
 var PAINTS = [0xf1f1ee, 0xf1f1ee, 0xe9e7e0, 0x15171b, 0x15171b, 0xa9adb1, 0xa9adb1, 0x5a5f65, 0x5a5f65, 0x263a5e, 0x6e1f22, 0x8a8371, 0x35504a], LIVERY = [0x2f7d4f, 0x2a5da8, 0xa8322d];
+var BIKE_PAINTS = { moto: [0x15171b, 0x9c1f22, 0x1f3f7a, 0x2f5a3c, 0xe9e7e0, 0x5a5f65], scooter: [0xf1f1ee, 0x8f2328, 0xa9adb1, 0x24344f, 0xd8cdb4] }, JACKETS = [0x1d1f24, 0x2b3a55, 0x6b6f73, 0x7a2b26, 0x4b5240, 0xc9c4b6];
 
-function profile(points, width, bevel) {           // a side view pulled across the width of the car, with softened edges
-  var far = Math.max.apply(null, points.map(function (p) { return Math.abs(p[0]); })), fit = (far - bevel * .6) / far;      // the bevel grows outward: draw the outline smaller so lamps and windows stay in front
-  var s = new Shape(); points.forEach(function (p, i) { s[i ? "lineTo" : "moveTo"](-p[0] * fit, p[1]); }); s.closePath();
-  return new ExtrudeGeometry(s, { depth: width - bevel * 2, bevelEnabled: true, bevelSize: bevel * .6, bevelThickness: bevel, bevelSegments: 2, steps: 1 })
-    .translate(0, 0, bevel - width / 2).rotateY(Math.PI / 2);
-}
 function merge(parts) {                             // parts: [geometry, colour]
   var pos = [], nor = [], col = [], c = new Color();
   parts.forEach(function (q) {
@@ -27,52 +26,38 @@ function merge(parts) {                             // parts: [geometry, colour]
   });
   var out = new BufferGeometry();
   out.setAttribute("position", new Float32BufferAttribute(pos, 3)); out.setAttribute("normal", new Float32BufferAttribute(nor, 3)); out.setAttribute("color", new Float32BufferAttribute(col, 3));
+  if (parts[0][0].attributes.uv && !parts[0][0].index) { var uv = []; parts.forEach(function (q) { uv.push.apply(uv, q[0].attributes.uv.array); }); if (uv.length / 2 === pos.length / 3) out.setAttribute("uv", new Float32BufferAttribute(uv, 2)); }
   return out;
 }
-function busParts(T) {                              // white body with a coloured band (the instance colour), big windows, a lit destination board
-  var half = T.width / 2, end = T.length / 2, paint = [], glass = [], trim = [], front = [], rear = [], sign = [], i;
-  trim.push([profile([[-end, .75], [-end, 5.35], [-end + .25, 5.6], [end - .3, 5.6], [end, 5.2], [end, .75]], T.width, .2), 0xf1efe8]);
-  [-1, 1].forEach(function (s) {
-    var x = s * (half + .02);
-    paint.push([box(.04, .75, T.length - .5, x, 1.75, 0), 0xffffff], [box(.04, .16, T.length - .5, x, 2.4, 0), 0xffffff]);
-    for (i = 0; i < 6; i++) glass.push([box(.05, 1.75, 2.35, x, 3.75, -6.9 + i * 2.6), 0xffffff]);
-    trim.push([box(.03, .05, T.length - 1, x, 4.75, 0), 0x55585c]);
-    front.push([box(.7, .34, .1, s * (half - .7), 1.35, end + .05), 0xffffff]); rear.push([box(.34, .85, .1, s * (half - .4), 1.9, -end - .05), 0xffffff]);
-    trim.push([box(.14, .7, .3, s * (half + .32), 4.1, end - .1), 0x17181b], [box(.4, .06, .08, s * (half + .15), 4.45, end - .1), 0x17181b]);                             // mirrors
-  });
-  [6.95, -1.2].forEach(function (z) { glass.push([box(.06, 3.2, 1.7, -half - .035, 2.75, z), 0xffffff]); trim.push([box(.08, 3.2, .07, -half - .05, 2.75, z), 0x3b3d41]); });   // doors, on the kerb side
-  glass.push([box(T.width - .5, 2.2, .08, 0, 3.3, end + .03), 0xffffff], [box(T.width - 1.1, 1.4, .08, 0, 3.9, -end - .03), 0xffffff]);
-  sign.push([box(T.width - 1, .62, .1, 0, 4.9, end + .05), 0xffffff], [box(1.9, .4, .1, 0, 4.98, -end - .05), 0xffffff]);
-  paint.push([box(T.width - .3, .42, .05, 0, 1.85, end + .03), 0xffffff], [box(T.width - .3, .75, .05, 0, 2.75, -end - .03), 0xffffff]);
-  trim.push([box(T.width * .94, .4, .12, 0, .92, end + .05), 0x2a2c30], [box(T.width * .94, .4, .12, 0, .92, -end - .05), 0x2a2c30], [box(.8, .38, .04, 0, 1.3, end + .08), 0xe9f0e6], [box(.8, .38, .04, 0, 1.35, -end - .08), 0xe9f0e6]);
-  trim.push([box(2.6, .4, 4, 0, 5.8, -2), 0xd9d8d2], [box(.07, 1.5, .05, -.6, 3.1, end + .09), 0x17181b], [box(.07, 1.5, .05, 1, 3.1, end + .09), 0x17181b]);                 // roof cooler, wipers
-  for (i = 0; i < 5; i++) trim.push([box(1.7, .05, .05, 0, 1.75 + i * .13, -end - .05), 0x35373b]);
-  [-1, 1].forEach(function (s) { [-T.base, T.base].forEach(function (z) { trim.push([new CylinderGeometry(BUS_WHEEL * 1.18, BUS_WHEEL * 1.18, .1, 24).rotateZ(Math.PI / 2).translate(s * (half - .03), BUS_WHEEL, z), 0x0c0d0f]); }); });
-  return { paint: paint, glass: glass, trim: trim, front: front, rear: rear, sign: sign };
-}
-
-export function createVehicles(ctx) {              // ctx: scene, houses, bake, hash, glass, carGlass, paint, cityAt, glowMap, peopleOnRoad(), slow()
+export function createVehicles(ctx) {              // ctx: scene, houses, bake, hash, carGlass, paint, cityAt, glowMap, peopleOnRoad(), slow()
   var scene = ctx.scene, seed = 0, STARTS = ctx.cityAt + 17, dummy = new Object3D(), white = new Color(1, 1, 1), tone = new Color();
   function rand() { seed++; return ctx.hash(seed, 4242); }
-  var fleet = [], order = ["sedan", "kei", "taxi", "suv", "hatch", "bus", "kei", "taxi", "sedan", "hatch", "suv", "bus", "sedan", "kei"];
-  order.forEach(function (name) { for (var k = 0; k < 2; k++) fleet.push({ name: name, kind: name === "bus" || name === "taxi" ? name : "car", length: TYPES[name === "taxi" ? "sedan" : name].length }); });
+  var fleet = [], order = ["sedan", "kei", "moto", "taxi", "suv", "scooter", "hatch", "bus", "kei", "moto", "taxi", "sedan", "hatch", "scooter", "suv", "bus", "sedan", "kei"];
+  order.forEach(function (name) { for (var k = 0; k < 2; k++) fleet.push({ name: name, type: TYPES[name], bike: !!BIKES[name], kind: BIKES[name] ? "bike" : name === "bus" || name === "taxi" ? name : "car", length: TYPES[name].length }); });
   var driving = createDriving({ random: rand, fleet: fleet, peopleOnRoad: ctx.peopleOnRoad, slow: ctx.slow || function () { return 1; } });
 
   var paintMat = ctx.paint, trimMat = new MeshPhongMaterial({ vertexColors: true, specular: 0x333333, shininess: 30 });
   var frontMat = new MeshBasicMaterial(), rearMat = new MeshBasicMaterial(), signMat = new MeshBasicMaterial({ color: 0xffffff }), sets = {};
+  var clothMat = new MeshPhongMaterial({ vertexColors: true, specular: 0x1a1a1a, shininess: 12 }), insideMat = new MeshBasicMaterial({ vertexColors: true }), sheet = document.createElement("canvas"); sheet.width = 512; sheet.height = 96; paintBoard(sheet);
+  var boardMap = new CanvasTexture(sheet); boardMap.colorSpace = SRGBColorSpace; boardMap.anisotropy = 8; var boardMat = new MeshBasicMaterial({ map: boardMap });
+  if (document.fonts) document.fonts.load("700 60px \"FujiKanji\"", "富士駅前").then(function () { paintBoard(sheet); boardMap.needsUpdate = true; });
   function instanced(parts, material, n) {
-    if (!parts.length) return null;
+    if (!parts || !parts.length) return null;
     var m = new InstancedMesh(merge(parts), material, n); m.instanceMatrix.setUsage(DynamicDrawUsage); m.frustumCulled = false; m.receiveShadow = true; scene.add(m); return m;
   }
   fleet.forEach(function (f, i) {
     var s = sets[f.name];
     if (!s) {
-      var n = fleet.filter(function (o) { return o.name === f.name; }).length, p = f.name === "bus" ? busParts(TYPES.bus) : carParts(f.name === "taxi" ? "sedan" : f.name, f.name === "taxi");
-      s = sets[f.name] = { n: 0, rear: instanced(p.rear, rearMat, n), paint: instanced(p.paint, paintMat, n), all: [] };
-      s.all = [s.rear, s.paint, instanced(p.glass, f.name === "bus" ? ctx.glass : ctx.carGlass, n), instanced(p.trim, trimMat, n), instanced(p.front, frontMat, n), instanced(p.sign, signMat, n)].filter(Boolean);
+      var n = fleet.filter(function (o) { return o.name === f.name; }).length, p = f.bike ? bikeParts(f.name) : f.name === "bus" ? busParts() : carParts(f.name === "taxi" ? "sedan" : f.name, f.name === "taxi");
+      s = sets[f.name] = { n: 0, rear: instanced(p.rear, rearMat, n), paint: instanced(p.paint, paintMat, n), shell: instanced(p.shell, paintMat, n), jacket: instanced(p.jacket, clothMat, n), helmet: instanced(p.helmet, paintMat, n), ride: instanced(p.ride, trimMat, n), stop: instanced(p.stop, trimMat, n), all: [] };
+      s.all = [s.rear, s.paint, s.shell, s.jacket, s.helmet, instanced(p.glass, ctx.carGlass, n), instanced(p.trim, trimMat, n), instanced(p.front, frontMat, n), instanced(p.sign, signMat, n), instanced(p.inside, insideMat, n), instanced(p.board, boardMat, n)].filter(Boolean);
     }
+    function pick(colours) { return tone.set(colours[Math.floor(rand() * colours.length)]); }
     var c = driving.list[i]; c.set = s; c.i = s.n++;
-    s.paint.setColorAt(c.i, tone.set(f.name === "taxi" ? 0xd9a514 : f.name === "bus" ? LIVERY[c.i % 3] : PAINTS[Math.floor(rand() * PAINTS.length)]));
+    s.paint.setColorAt(c.i, f.name === "taxi" ? tone.set(0xd9a514) : f.name === "bus" ? tone.set(LIVERY[c.i % 3]) : pick(f.bike ? BIKE_PAINTS[f.name] : PAINTS));
+    if (s.shell) s.shell.setColorAt(c.i, tone.set(0xece8dc));
+    if (s.jacket) s.jacket.setColorAt(c.i, pick(JACKETS));
+    if (s.helmet) s.helmet.setColorAt(c.i, pick([0xf1f1ee, 0xe9e7e0, 0x24272c]));
     s.rear.setColorAt(c.i, white);
   });
 
@@ -86,32 +71,39 @@ export function createVehicles(ctx) {              // ctx: scene, houses, bake, 
   var pools = layer(flatPlane, glow(0xffe9c0), N), halos = layer(new PlaneGeometry(1, 1), glow(0xffffff), N * 2), HEAD = new Color(0xfff0cf), TAIL = new Color(0xff2a1c), evening = 0;
   for (var h = 0; h < N * 2; h++) halos.setColorAt(h, white);
 
-  // wheels: one instanced mesh for the whole fleet, turned by the distance driven
-  var rims = instanced(wheelParts(), trimMat, N * 4), body = new Matrix4(), wheel = new Matrix4(), turnBy = new Euler(), size = new Vector3(), at = new Vector3(), way = new Quaternion();
-  driving.list.forEach(function (c) { c.lean = 0; c.drift = rand() * 6.3; c.sway = .12 + rand() * .2; });
+  // wheels: one instanced mesh per kind of wheel, turned by the distance driven
+  var rims = {}, body = new Matrix4(), wheel = new Matrix4(), turnBy = new Euler(), one = new Vector3(1, 1, 1), at = new Vector3(), way = new Quaternion(), counts = {};
+  fleet.forEach(function (f) {
+    var T = f.type, half = T.width / 2, x = f.bike ? 0 : half - (f.name === "bus" ? .3 : .2); f.rim = f.bike || f.name === "bus" ? f.name : "car"; f.radius = T.wheel || WHEEL;
+    f.wheels = f.bike ? [[0, T.base], [0, -T.base]] : [[-x, T.base], [x, T.base], [-x, -T.base], [x, -T.base]]; f.first = counts[f.rim] || 0; counts[f.rim] = f.first + f.wheels.length;
+  });
+  Object.keys(counts).forEach(function (k) { rims[k] = instanced(k === "car" ? wheelParts() : k === "bus" ? busWheelParts() : bikeWheelParts(k), trimMat, counts[k]); });
+  driving.list.forEach(function (c, k) { c.lean = 0; c.drift = rand() * 6.3; c.sway = fleet[k].bike ? .3 + rand() * .2 : .12 + rand() * .2; });
+  dummy.rotation.order = "YXZ";                     // heading first, then pitch and roll of the vehicle itself
   function draw(dt) {
     driving.list.forEach(function (c, k) {
-      var s = c.on ? 1 : 0, turn = c.side > 0 ? 0 : Math.PI, T = fleet[k], half = TYPES[T.name === "taxi" ? "sedan" : T.name].width / 2, bus = T.name === "bus";
+      var s = c.on ? 1 : 0, turn = c.side > 0 ? 0 : Math.PI, T = fleet[k], bike = T.bike, half = T.type.width / 2, bus = T.name === "bus", bends = bike ? .05 : .021, moving = Math.min(1, c.v / 3);
       c.lean += (Math.max(-6, Math.min(3, c.acc)) - c.lean) * Math.min(1, (dt || 0) * 5);      // the nose dips while braking and lifts while pulling away
-      var a = c.p * .021 + c.drift, x = c.x + c.sway * Math.sin(a), steer = c.side * c.sway * .021 * Math.cos(a) * 1.0;      // nobody drives along a ruler: a slow drift within the lane
-      dummy.position.set(x, ROAD_Y, c.z); dummy.rotation.set(0, turn + steer, 0); dummy.scale.setScalar(s); dummy.updateMatrix(); body.copy(dummy.matrix);
-      for (var w = 0; w < 4; w++) {
-        var big = bus ? BUS_WHEEL / WHEEL : 1, base = TYPES[T.name === "taxi" ? "sedan" : T.name].base;
-        at.set((w % 2 ? 1 : -1) * (half - .2 * big), WHEEL * big, (w < 2 ? 1 : -1) * base); way.setFromEuler(turnBy.set(c.p / (WHEEL * big) % (Math.PI * 2), 0, 0)); size.setScalar(big);
-        rims.setMatrixAt(k * 4 + w, wheel.compose(at, way, size).premultiply(body));
-      }
+      var a = c.p * bends + c.drift, x = c.x + (bike ? c.side * .5 : 0) + c.sway * Math.sin(a), steer = c.side * c.sway * bends * Math.cos(a);      // nobody drives along a ruler: a slow drift within the lane
+      dummy.position.set(x, ROAD_Y, c.z); dummy.rotation.set(0, turn + steer, bike ? c.side * .07 * Math.sin(a) * moving - .06 * (1 - moving) : 0); dummy.scale.setScalar(s); dummy.updateMatrix(); body.copy(dummy.matrix);      // bikes lean into the drift, and onto the left foot when they stand
+      way.setFromEuler(turnBy.set(c.p / T.radius % (Math.PI * 2), 0, 0));
+      T.wheels.forEach(function (w, n) { rims[T.rim].setMatrixAt(T.first + n, wheel.compose(at.set(w[0], T.radius, w[1]), way, one).premultiply(body)); });
       dummy.rotation.x = -c.lean * (bus ? .003 : .0055); dummy.position.y = ROAD_Y + .012 * Math.sin(c.p * .9 + c.drift) * Math.min(1, c.v / 8); dummy.updateMatrix();
       c.set.all.forEach(function (m) { m.setMatrixAt(c.i, dummy.matrix); m.instanceMatrix.needsUpdate = true; });
+      if (bike) {                                   // the left foot goes down just before the bike stands still
+        var down = c.v < 1.2; [[c.set.ride, !down], [c.set.stop, down]].forEach(function (q) { dummy.scale.setScalar(q[1] ? s : 0); dummy.updateMatrix(); q[0].setMatrixAt(c.i, dummy.matrix); q[0].instanceMatrix.needsUpdate = true; });
+      }
+      dummy.rotation.z = 0;
       c.set.rear.setColorAt(c.i, tone.setRGB(c.brake ? 1 : .2 + .35 * evening, c.brake ? .07 : .012, c.brake ? .04 : .012)); c.set.rear.instanceColor.needsUpdate = true;
       dummy.rotation.x = 0; dummy.position.y = ROAD_Y + .06; dummy.scale.set(s * half * 2 * 1.55, 1, s * c.L * 1.2); dummy.updateMatrix(); shadows.setMatrixAt(k, dummy.matrix);
-      dummy.position.set(x, .24, c.z + c.side * (c.L / 2 + 7)); dummy.scale.set(s * 9, 1, s * 19); dummy.updateMatrix(); pools.setMatrixAt(k, dummy.matrix);
+      dummy.position.set(x, .24, c.z + c.side * (c.L / 2 + 7)); dummy.scale.set(s * (bike ? 5.5 : 9), 1, s * (bike ? 15 : 19)); dummy.updateMatrix(); pools.setMatrixAt(k, dummy.matrix);
       [-1, 1].forEach(function (e, j) {             // the end that faces the viewer is always at +z
-        var size = s * (c.side > 0 ? 3 : c.brake ? 2.6 : 1.4);
-        dummy.position.set(x + e * (half - (bus ? .6 : .45)), ROAD_Y + (bus ? c.side > 0 ? 1.35 : 1.9 : c.side > 0 ? 1.3 : 1.4), c.z + c.L / 2 + .3); dummy.rotation.set(0, 0, 0); dummy.scale.set(size, size, 1); dummy.updateMatrix();
+        var lamp = LAMPS[bus || bike ? T.name : "car"], size = bike && j ? 0 : s * (c.side > 0 ? 3 : c.brake ? 2.6 : 1.4) * (bike ? .8 : 1);
+        dummy.position.set(x + (bike ? 0 : e * (half - lamp[0])), ROAD_Y + lamp[c.side > 0 ? 1 : 2], c.z + c.L / 2 + .3); dummy.rotation.set(0, 0, 0); dummy.scale.set(size, size, 1); dummy.updateMatrix();
         halos.setMatrixAt(k * 2 + j, dummy.matrix); halos.setColorAt(k * 2 + j, c.side > 0 ? HEAD : TAIL);
       });
     });
-    [shadows, pools, halos, rims].forEach(function (m) { m.instanceMatrix.needsUpdate = true; }); halos.instanceColor.needsUpdate = true;
+    [shadows, pools, halos].concat(Object.keys(rims).map(function (k) { return rims[k]; })).forEach(function (m) { m.instanceMatrix.needsUpdate = true; }); halos.instanceColor.needsUpdate = true;
   }
 
   // ---- traffic lights: horizontal heads over the lanes, as in Japan, and red / green men at the four corners
@@ -150,6 +142,7 @@ export function createVehicles(ctx) {              // ctx: scene, houses, bake, 
     settle: function (t) { driving.settle(t > STARTS); showSignal(); draw(); },
     look: function (e) {
       evening = e; frontMat.color.setRGB(.62 + .38 * e, .62 + .33 * e, .6 + .2 * e); signMat.color.setRGB(.75 + .25 * e, .68 + .2 * e, .5 + .02 * e);
+      insideMat.color.setRGB(.5 + .45 * e, .5 + .38 * e, .5 + .22 * e); boardMat.color.setScalar(.8 + .2 * e);
       pools.material.opacity = .3 * e; halos.material.opacity = .85 * e; shadows.material.opacity = .62 - .2 * e;
     }
   };
