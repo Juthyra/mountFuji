@@ -30,7 +30,7 @@ async function openPage(opts = {}) {
         protocolTimeout: 120000,
         timeout: 60000,
         args: ["--no-sandbox", "--disable-gpu", "--mute-audio", "--hide-scrollbars",
-               "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"]
+               "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows"].concat(opts.args || [])
       });
     } catch (e) { lastErr = e; }
   }
@@ -40,8 +40,8 @@ async function openPage(opts = {}) {
   page.on("pageerror", (e) => errors.push(String(e.message || e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
   await page.setViewport({ width: opts.width || 1600, height: opts.height || 900, deviceScaleFactor: 1 });
-  await page.goto(PAGE_URL, { waitUntil: "load" });
-  await page.waitForFunction("window.__fuji && typeof window.__fuji.simTest === 'function'", { timeout: 15000 });
+  await page.goto(opts.url || PAGE_URL, { waitUntil: "load", timeout: opts.loadTimeout || 30000 });
+  await page.waitForFunction(opts.ready || "window.__fuji && typeof window.__fuji.simTest === 'function'", { timeout: opts.ready ? 60000 : 15000 });
   return { browser, page, errors };
 }
 

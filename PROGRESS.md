@@ -3,14 +3,49 @@
 Single source of truth for **what changed** and **what to do next**.
 Rule: every PR adds an entry at the top of the Changelog and updates *Next steps* (see CONTRIBUTING.md).
 
-_Last updated: 2026-11-20 · Stack: single-file HTML + SVG + vanilla JS (no build step)_
+_Last updated: 2026-12-24 · Stack: 2D app: SVG + vanilla JS, built by Vite into one `index.html` · 3D version: Three.js in `prototype3d/`_
 
 ## Current status
-`main` has Phase 0 (tests + CI), Phase 2 (Vite build to one `index.html`), random rain and typhoons with collapse and rebuild, the kanji fix, and most of the Phase 1 modules. Branch `feature/finish-main-split` finishes **Phase 1**: `main.js` is 51 lines of wiring and the code lives in 15 modules. Still one self-contained `index.html`, no libraries.
+- **2D app (`src/` → `index.html`): complete and live.** Roadmap phases 0, 1 and 2 are done, including random rain and typhoons.
+- **3D version (`prototype3d/`): 3 of 7 steps done** (setup, traffic, seasons and labels). It is meant to replace the 2D app at step 7. Until then both live side by side and the live page stays the 2D app. The remaining steps are in *3D version — plan and progress* below.
+- Backup of `main` from before the 3D work: tag `backup-main-2026-12-24` (commit `2d7a50e`).
 
 See `IMPROVEMENTS.md` for review findings and their status.
 
 ## Changelog (newest first)
+
+### 2026-12-24 — `feature/threejs-prototype` (3D version: scene, traffic, seasons)
+- **Added — `prototype3d/`: a Three.js experiment beside the current app**, which is unchanged. Step 1 is sky, ground and a Mount Fuji framed like the 2D version (made more natural at the user's request: smooth slopes, gullies, long snow streaks, four layered mountain ranges with forest (pine and leafy tree shapes) on the near two and a few closer groves, drifting mist banks between the ranges). `npm run dev:3d` for live reload, `npm run build:3d` for one self-contained `prototype3d/dist/index.html` (not committed). `three` is a dev dependency.
+- **Added — step 2: the street** (road, kerbs, paved pavements, lane markings, zebra crossing) and a red torii gate that frames Fuji.
+- **Added — step 3: the village.** Wooden houses with pitched roofs rise along both sides of the street; click or press R to replay.
+- **Added — step 4: day and night.** Sky, haze and light colours follow the 2D palettes; glowing sun, moon with seas and craters, twinkling stars, lit windows; Pause button, time slider and Space key.
+- **Added — step 5: the town.** About 12 seconds in, two-storey shophouses with cloth curtains and glowing red lanterns replace most roadside houses. Each building is merged into one mesh per material.
+- **Added — step 6: the city.** From about 27 seconds, concrete blocks rise behind and between the shops: three facade styles, rooftop tanks and aerials, windows that light up at night.
+- **Changed — realism pass.** Shader-textured plaster, wood, tile, thatch, concrete and asphalt; verandas, plants, sills and pipes; shadows from the sun's side; glass mirrors the sky and the sun or moon where it is drawn.
+- **Added — fast forward:** 1x, 2x, 4x, 8x (button or F) for the day and the growth together. Pause now stops both.
+- **Added — step 7: neon.** From about 45 seconds, projecting signs (weathered lightboxes and neon tubes in metal frames, sunlit by day, lit from inside at night) with real words, wooden shop boards, and the red Kabukicho gate (the torii stays behind it); they light up and colour the street at night, one circuit flickers. Uses the embedded "FujiKanji" font (`prototype3d/font.css`, a copy: keep it in step with `src/style.css`).
+- **Changed — pavement:** paving blocks, kerb stones, guidance blocks, gutters, railings, manhole covers, dropped kerbs at the crossing, bicycle lanes. `WAYS` in `prototype3d/main.js` lists the strips kept free for people and bicycles, `groundHeight(x, z)` the surface under them.
+- **Changed — the road grows too:** a sandy dirt road with cart ruts in the village, wider and more trodden in the town; paving, railings and markings roll out from near to far when the tall buildings rise. `WAYS.height` gives the right surface at every stage.
+- **Added — step 8: street life** (`prototype3d/people.js`): villagers and carriers on the dirt road, pedestrians and cyclists in the city, with jointed walking and pedalling; they come out of doors, keep apart, use the crossing, and bicycles give way there. Street lamps, power poles and wires.
+- **Added — doors on every building** (`prototype3d/doors.js`): sliding wood-and-paper, lattice glass and automatic glass doors that open for people, with a room behind them. `prototype3d/routes.js` finds the way from each door to the street between the buildings.
+- **Changed — more natural people:** shaped bodies and faces, seven outfits, cloth folds and kimono patterns, heel-to-toe steps, turning shoulders; detailed bicycles.
+- **Added — automatic quality:** four levels of resolution and shadow detail, chosen from the measured frame time.
+- **Added — one clock** (`prototype3d/clock.js`) for time of day, season and growth. Growth now takes 3 minutes (was about 50 s), a day 30 s, a year 80 s.
+- **Changed — controls as in the 2D version:** press and hold the scene (or Shift) for 8x; a click no longer restarts, there is a Restart button (and R).
+- **Added — step 9: traffic** (`prototype3d/driving.js` rules, `prototype3d/vehicles.js` drawing): sedans, hatchbacks, SUVs, kei cars, taxis and buses that follow each other, brake lights, headlights at night, and traffic lights. People start crossing only on the walk signal; bicycles stop at red.
+- **Changed — realistic cars** (`prototype3d/carBody.js`): curved bodies with wheel arches, wrap-around lamps, see-through windows with seats and a driver, turning alloy wheels, paint that mirrors the sky, everyday colours, yellow plates on kei cars. The nose dips when braking and cars drift slightly within their lane.
+- **Changed — realistic buses** (`prototype3d/busBody.js`): rounded shell with real window openings, seats, poles, passengers and a driver, a lit cabin at night, destination boards (12 富士駅前), arm mirrors, steel wheels. The doors are now on the kerb side.
+- **Added — motorcycles and scooters with riders** (`prototype3d/motorbike.js`): they follow the same driving rules, lean as they drift within the lane, and the rider puts the left foot down when stopped.
+- **Added — step 10: seasons** (`prototype3d/seasons.js`, `prototype3d/trees.js`): cherry and ginkgo trees by the street and in the fields (blossom, green, red and gold, bare), petals, leaves and snow in the air and on the ground, forest colours on the hills, straw-coloured grass, snow on roofs and roads with cleared tracks, and a snow line on Mount Fuji that moves through the year.
+- **Changed — natural trees and grass** (`prototype3d/trees.js`, `prototype3d/grass.js`): bent limbs with bark, small leaves on twigs, darker inside the crown, light shining through, swaying in the wind. Street trees have a tall bare trunk, so the pavement and the people stay visible. The meadow has 7,000 clumps of real blades with lush and dry patches; shrubs have single leaves.
+- **Added — title and labels** (`prototype3d/labels.js`): season, year, era and a growth bar. The fourth era is called "Neon city" until the megacity is built.
+- **Fixed — after a jump in time a car could start too close behind a slower bus** and had to brake hard (about 3 in 100 starts).
+- **Fixed — motorcycles braked almost twice as hard as needed** when the light turned yellow close to the line.
+- **Fixed — vehicles driving away lifted the nose while braking** instead of dipping it.
+- **Fixed — two people could come out of the same door at the same moment** and overlap.
+- **Added — `npm run test:3d`** (also a CI job, `proto3d`): every era draws, clock timing, controls, season labels and ground colours, tree positions, a clear view of the pavement, and ten simulated minutes of traffic, people and bicycles with every safety counter at 0.
+- **Changed — README and this log** describe the 3D version and the steps that are left.
+- Known limits: see *Known issues*; speed is the main one (`IMPROVEMENTS.md` #52).
 
 ### 2026-11-20 — `feature/finish-main-split` (Phase 1 complete)
 - **Changed — the last 506 lines of `main.js` moved into five modules; `main.js` is now 51 lines of wiring.** `governor.js` (frame governor and quality levels), `particles.js` (petals, leaves, snow, fireflies, fireworks, shooting stars, animation-speed sync), `frame.js` (`applyFrame`: palette, growth, HUD; and `tick`, the main loop), `controls.js` (buttons, keys, press-and-hold, scrubber, parallax, Restart) and `hooks.js` (`window.__fuji`). `paintBuilding` moved to `scene.js`, next to the buildings. `main.js` builds the modules in the order that matters (scene, traffic, weather, audio, governor, frame, controls, hooks) and starts the loop. Code unchanged; the page's own IIFE wrapper is gone because nothing is global any more.
@@ -197,7 +232,23 @@ See `IMPROVEMENTS.md` for review findings and their status.
 - v2 of the reference scene: sun-side lighting on Fuji, sun rays, summit cloud, snow gullies, parallax, time slider, WebAudio ambience.
 - Repo created; `main` protected by ruleset `protect-main` (PR required, no force-push/deletion, linear history); CONTRIBUTING, PR template, CODEOWNERS (@Juthyra).
 
-## Roadmap — future phases (recorded, not started)
+## 3D version — plan and progress
+Goal: a Three.js version with everything the 2D app has, then replace the 2D app with it.
+| Step | What | Done when | Status |
+|---|---|---|---|
+| 0 | Scene: Fuji, village → town → city → neon, day and night, people, cyclists, doors | — | ✅ |
+| 1 | Setup: one clock, hold for 8x, Restart, `npm run test:3d` | tests pass and the scene looks the same | ✅ |
+| 2 | Traffic: cars, taxis, buses, motorcycles, scooters, signals | 10 simulated minutes without a collision or a red-light run | ✅ |
+| 3 | Seasons and labels: trees, grass, petals, leaves, snow, season / year / era | all four seasons look right by day and night | ✅ |
+| 4 | Sound: reuse the synthesis in `src/audio.js`, levels follow the 3D clock | every era sounds right, listened to by a person | 🔲 next |
+| 5 | Weather: rain first, then typhoons with collapse and rebuild | every fallen building is rebuilt | 🔲 |
+| — | Speed pass, before the megacity | steady 60 fps at 1600x900 on a retina M1, measured on a quiet machine | 🔲 |
+| 6 | Megacity: glass towers, LED screens, landmarks, trains | speed stays close to what it was before | 🔲 |
+| 7 | Switch over: phone test, a message for browsers without WebGL, then replace the 2D page | the owner approves it side by side | 🔲 |
+
+Also missing compared with the 2D app: summer fireworks and fireflies, shooting stars, the district label, the switch for seasonal particles (`P`).
+
+## Roadmap — phases of the 2D app
 Detail, decision rules and risks are in `IMPROVEMENTS.md` → *Upgrade path*. Do the phases in order, one PR each, and keep the screenshot test green.
 | Phase | What | Status |
 |---|---|---|
@@ -209,7 +260,7 @@ Detail, decision rules and risks are in `IMPROVEMENTS.md` → *Upgrade path*. Do
 | 2 | Build step outputs a **single `index.html`** again (`vite-plugin-singlefile`) so "just open it" still works | ✅ |
 | 3 | Optional: **TypeScript**, one module at a time | 🔲 |
 | 4 | **Canvas 2D** renderer behind the same simulation (only if Phase 0 numbers show SVG is too slow) | 🔲 |
-| 5 | WebGL / PixiJS (only if Canvas 2D is still too slow) | 🔲 |
+| 5 | WebGL: replaced by the 3D version above | 🔲 |
 
 ### Phase 1 checklist (Vite + modules)
 - [x] Vite added; source moved to `src/` unchanged (#20)
@@ -232,13 +283,19 @@ Detail, decision rules and risks are in `IMPROVEMENTS.md` → *Upgrade path*. Do
 Other ideas parked for later: more weather (snow in winter, fog, flooding, rain on windows, wind-swayed trees), second crossing and side streets, lane changes and turning traffic, emergency vehicles, autumn lantern festival, slow camera drift.
 
 ## Next steps (priority order)
-1. **Make the checks required** (owner setting: GitHub → Settings → Branches → `main` → require `build`, `sim`, `weather`, `probe`, `shots`), so a red PR cannot be merged by accident (`IMPROVEMENTS.md` #47).
-2. **Automate the kanji check:** a test that lists every Japanese character in `src/` and checks the embedded font covers it (`IMPROVEMENTS.md` #50).
-3. **Optionally split `scene.js`** (city / street / scenery) now that the seeded-order rule is documented, and tune the weather constants after watching real sessions (`IMPROVEMENTS.md` #51).
-4. **More features** (the tests now protect them): more weather (snow, fog, flooding, rain on windows), more traffic (side streets, turning, emergency vehicles), more life (lantern festival, camera drift).
-5. **Phases 3–5** (TypeScript, Canvas, WebGL) only if a measurement or the code size calls for them.
+1. **3D step 4: sound**, then step 5 (weather), the speed pass, step 6 (megacity) and step 7 (switch over). See the table above.
+2. **Protect `main`** (owner setting: GitHub → Settings → Branches): it has no protection rule now. Require `build`, `sim`, `weather`, `proto3d`, `probe` and `shots` (`IMPROVEMENTS.md` #47).
+3. **Update the build tools** that `npm audit` reports (`IMPROVEMENTS.md` #54). Needs a newer Node than the 17 used locally.
+4. **Automate the kanji check** for `src/` and `prototype3d/` (`IMPROVEMENTS.md` #50).
+5. **2D app: only fixes.** New features go into the 3D version.
 
 ## Known issues
+**3D version**
+- Speed: on a busy M1 at 1600x900 retina the automatic quality dropped to its lowest level, which looks softer. No reliable figure from a quiet machine since the seasons were added.
+- Phones, touch and other browsers are untested, and there is no message when WebGL is missing.
+- Trees on the distant hills are still simple shapes.
+
+**2D app**
 - Large far-left/right ground is a flat tone in the city eras; blocks and a street grid help but it is still plain at wide aspect ratios.
 - Era props sit on the ground plane at |X| ≈ 1.5–2.4 × depth to avoid the near buildings, so they are small on screen; many are hidden at narrow aspect ratios.
 - Scene is now ~5,500 SVG nodes; low-end devices may be slower (see IMPROVEMENTS.md).

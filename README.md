@@ -4,6 +4,26 @@ An animated single-file SVG/JS timelapse. You stand in the main street of a sett
 
 Open `index.html` in any modern browser. No install, no libraries, no external files: it is one self-contained file.
 
+## The 3D version (in progress)
+
+`prototype3d/` is a Three.js version of the same idea, planned to replace the 2D page when it has everything the 2D page has. The live page is still the 2D app.
+
+```sh
+npm install
+npm run dev:3d         # opens a dev server; use the address it prints
+npm run build:3d       # one self-contained prototype3d/dist/index.html (not committed)
+npm run test:3d        # build + checks; several minutes, it draws without a graphics card
+```
+
+| Done | Still to do |
+|---|---|
+| Mount Fuji, village → town → city → neon street, day and night | Sound |
+| Cars, taxis, buses, motorcycles, scooters, traffic lights | Rain and typhoons |
+| People, cyclists, doors that open | Megacity: towers, LED screens, landmarks, trains |
+| Four seasons: blossom, autumn leaves, snow, swaying trees and grass | Speed pass, phone test, then the switch from 2D to 3D |
+
+Growth takes 3 minutes and a year 80 seconds. Controls: hold the mouse or `Shift` for 8x, `F` changes the speed, `Space` pauses, `R` restarts, the slider sets the time of day. The full plan is in `PROGRESS.md`.
+
 ## Working on the code
 
 The source is in `src/` (`index.html` markup, `style.css`, `main.js`). The root `index.html` is **built** from it and committed, so it opens by double-click.
@@ -18,7 +38,7 @@ npm run lint           # catches undefined names / missing imports (CI runs this
 
 Edit `src/`, never the root `index.html` directly.
 
-## Controls
+## Controls (2D app)
 
 | Input | Action |
 |---|---|
@@ -87,7 +107,8 @@ npm run test:weather        # about 25 s: rain and typhoon rules (collapse, rebu
 npm run test:sound          # about 6 s: sound starts on click, M toggles, effects play without errors
 npm run test:shots          # about 1 min: 53 screenshots (48 season/era/time + 5 weather) vs saved pictures
 npm run test:shots -- --update   # rewrite the pictures after an intended visual change (review them in git first)
-npm test                    # all three
+npm test                    # all of the above (2D app)
+npm run test:3d             # the 3D version, see above
 ```
 
 | Check | Fails the run when |
@@ -107,7 +128,7 @@ Headless Chrome here is software-rendered, so frames per second say nothing abou
 
 ## Automatic checks (GitHub Actions)
 
-Every pull request to `main` runs the same tests on GitHub (Linux): `sim`, `probe` and `shots`, as three separate checks. `sim` and `shots` must pass; `probe` fails only on node and animation budgets, timing just warns. The screenshot baselines for Linux live in `tests/screenshots/linux-x64/` (the ones for macOS in `tests/screenshots/darwin-arm64/`). Details and how to update them are in `CONTRIBUTING.md`.
+Every pull request to `main` runs the same tests on GitHub (Linux) as six separate checks: `build`, `sim`, `weather` (with sound), `proto3d`, `probe` and `shots`. All must pass; `probe` fails only on node and animation budgets, timing just warns. The screenshot baselines for Linux live in `tests/screenshots/linux-x64/` (the ones for macOS in `tests/screenshots/darwin-arm64/`). Details and how to update them are in `CONTRIBUTING.md`.
 
 ## Testing from the browser console
 
@@ -134,10 +155,11 @@ Measured numbers and known limits are in `PROGRESS.md` and `IMPROVEMENTS.md`.
 | File | Purpose |
 |---|---|
 | `src/` | the source: `index.html` (markup), `style.css`, `main.js`, `weather.js` (rain, typhoon, collapse and rebuild), and the modules: `main.js` (wiring only), `scene.js` (city, street, scenery, vehicle drawings), `traffic.js` (vehicles, people, signals, safety tests), `weather.js`, `audio.js`, `frame.js` (per-frame update and main loop), `controls.js`, `hooks.js` (`window.__fuji`), `particles.js`, `governor.js`, `state.js` (shared clocks and controls as `S`), `palettes.js`, `fujiGeometry.js`, `skyline.js`, `util.js` |
+| `prototype3d/` | the 3D version: `main.js` (scene, buildings, light, loop), `clock.js`, `seasons.js`, `trees.js`, `grass.js`, `labels.js`, `people.js`, `routes.js`, `doors.js`, `driving.js` (traffic rules), `vehicles.js`, `carBody.js`, `busBody.js`, `motorbike.js` |
 | `index.html` | the whole app, built from `src/` (one self-contained file) |
 | `vite.config.js`, `scripts/build.js` | build to a single file, and the freshness check |
-| `tests/` | `sim.js` (traffic safety + smoothness), `weather.js` (rain and typhoon rules), `sound.js` (live audio smoke test), `probe.js` (performance probe, `baseline.json`), `shots.js` (screenshots, `screenshots/<platform>/`), `lib.js` |
-| `package.json` | dev-only: test scripts and `puppeteer-core` |
+| `tests/` | `sim.js` (traffic safety + smoothness), `weather.js` (rain and typhoon rules), `sound.js` (live audio smoke test), `probe.js` (performance probe, `baseline.json`), `shots.js` (screenshots, `screenshots/<platform>/`), `proto3d.js` (3D version), `lib.js` |
+| `package.json` | scripts, build and test tools, and `three` for the 3D version |
 | `PROGRESS.md` | changelog, current status, roadmap, next steps (updated in every PR) |
 | `IMPROVEMENTS.md` | review findings with status, upgrade path (Vite, modules, Canvas) |
 | `CONTRIBUTING.md` | branch and PR rules |

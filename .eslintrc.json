@@ -42,7 +42,8 @@
     },
     {
       "files": [
-        "vite.config.js"
+        "vite.config.js",
+        "prototype3d/vite.config.js"
       ],
       "env": {
         "node": true

@@ -99,13 +99,23 @@ Rules: one PR per phase; every phase keeps the screenshot test green; do not sta
 | 43 | Screenshot baselines existed only for macOS arm64; Linux (CI) fonts and anti-aliasing differ | ✅ | `tests/screenshots/linux-x64/`, created on the runner |
 | 45 | Kabukichō caption and gate sign (歌舞伎町) rendered as empty boxes without a Japanese system font (seen on the Linux runner) | ✅ | Same fix as #11: `"FujiKanji"` fallback font |
 | 46 | The pre-push hook was committed non-executable, so branch-name and PROGRESS.md rules were not enforced locally | ✅ | `.githooks/pre-push` is now mode 100755 |
-| 47 | The checks are not required: a red PR can still be merged, and branch rules are only enforced by the local hook | 🔲 | Owner: Settings → Branches → require `sim`, `probe`, `shots` and the branch-name rule |
+| 47 | The checks are not required: a red PR can still be merged, and branch rules are only enforced by the local hook | 🔲 | Owner: Settings → Branches → `main` has no protection rule (checked 2026-12-24). Require `build`, `sim`, `weather`, `proto3d`, `probe`, `shots` |
 | 48 | `ubuntu-latest` upgrades Chrome over time; anti-aliasing can shift and fail the Linux screenshots with no code change | 🔲 | Re-create the Linux baselines (see CONTRIBUTING); pin a Chrome version if it happens often |
 | 44 | Screenshots are frozen and 640×360, so small details (one sign) and motion are not covered | 🔲 | Motion is covered by `test:sim`. Add a few full-size crops of key areas if small regressions start slipping through |
 | 49 | Weather is rain and typhoon only; collapsed buildings are the normal shapes squashed flat; no rain on windows, wind-swayed trees, flooding, snow or fog | 🔲 | Extend `weather.js`; debris pieces would need a few pooled SVG shapes |
 | 50 | A new Japanese character added anywhere in `src/` needs adding to the "FujiKanji" subset by hand, or it shows an empty box on systems without a Japanese font (it happened again with 雨 台 風 and was caught by hand) | 🔲 | Add a test that lists every CJK character in `src/` and checks the embedded fonts cover it |
 | 51 | Typhoon frequency (about one per five minutes) and collapse counts (3-6) are guesses | 🔲 | Tune after watching a few real sessions; constants are at the top of `src/weather.js` |
 | 42 | Timing baseline in `tests/baseline.json` comes from one Mac under unknown load | 🔲 | Re-record on a quiet machine, or keep one per machine; never fail CI on it |
+
+## Open — 3D version (`prototype3d/`)
+| # | Finding | Status | Notes |
+|---|---|---|---|
+| 52 | The scene drops to its lowest quality level on a busy M1; seasons, trees and grass each added cost | 🔲 | Speed pass before the megacity: measure on a quiet machine first, then simpler distant cars, people and trees |
+| 53 | Phones, touch and other browsers untested; blank page without WebGL | 🔲 | Step 7 of the plan in `PROGRESS.md` |
+| 54 | `npm audit` reports known problems in the development tools | 🔲 | Not part of the built page. Fixing means newer major versions; do not use `npm audit fix --force` blindly |
+| 55 | `prototype3d/main.js` is about 1,280 lines | 🔲 | Move the buildings, signs and sky into their own files, as was done for `src/` |
+| 56 | `prototype3d/font.css` is a hand-made copy of the font in `src/style.css` | 🔲 | Share one file; see also #50 |
+| 57 | No picture comparison for 3D; the tests only check colours, labels, positions and rules | 🔲 | Software rendering is slow (20-30 s to load), so a few key scenes only |
 
 ### How to run the traffic tests (browser console on `index.html`)
 ```js
