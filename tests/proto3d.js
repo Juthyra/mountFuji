@@ -16,11 +16,12 @@ function colours(buffer) {
   return seen.size;
 }
 
+// loading takes 20-30 s here: the tests draw without a graphics card (a real one needs far less)
 (async () => {
   const failures = [];
   const check = (name, ok, detail) => { console.log(`${ok ? "ok  " : "FAIL"} ${name}  ${detail}`); if (!ok) failures.push(name); };
   const { browser, page, errors } = await openPage({
-    url: URL_3D, ready: "window.__fuji3d && window.__fuji3d.clock", width: 480, height: 270, args: ["--enable-unsafe-swiftshader"]
+    url: URL_3D, ready: "window.__fuji3d && window.__fuji3d.clock", width: 480, height: 270, loadTimeout: 120000, args: ["--enable-unsafe-swiftshader"]
   });
   const age = () => page.evaluate(() => window.__fuji3d.clock.age);
 
@@ -69,6 +70,33 @@ function colours(buffer) {
     check(`draws ${name}`, n > 60, `${n} colours`);
   }
 
+  // seasons: labels, what falls, and how the ground looks; pinned in the middle of each season
+  const ground = async () => {                       // average colour of the grass beside the road in the village
+    await page.evaluate(() => { document.getElementById("dock").style.visibility = "hidden"; });      // the control bar covers this spot in a small window
+    const { data, width, height } = PNG.sync.read(await page.screenshot()), sum = [0, 0, 0]; let n = 0;
+    for (let y = Math.floor(height * 0.93); y < height * 0.99; y++) for (let x = Math.floor(width * 0.12); x < width * 0.3; x++) { for (let c = 0; c < 3; c++) sum[c] += data[(y * width + x) * 4 + c]; n++; }
+    return sum.map((v) => Math.round(v / n));
+  };
+  const look = {};
+  for (const [name, year, falls] of [["Spring", 0.1, "petals"], ["Summer", 0.4, ""], ["Autumn", 0.65, "leaves"], ["Winter", 0.85, "snow"]]) {
+    await page.evaluate((y) => window.__fuji3d.pin(0.5, 10, y), year);
+    await page.evaluate(() => new Promise((done) => { let n = 0; (function next() { if (n++ > 4) done(); else requestAnimationFrame(next); })(); }));
+    const got = await page.evaluate(() => ({ label: document.getElementById("seasonName").textContent, era: document.getElementById("eraName").textContent, air: window.__fuji3d.inAir() }));
+    check(`${name}: labels and what falls`, got.label === name && got.era === "Village" && got.air === falls, `${got.label}, ${got.era}, in the air: ${got.air || "nothing"}`);
+    look[name] = await ground();
+  }
+  const [su, au, wi] = [look.Summer, look.Autumn, look.Winter];
+  check("grass is green in summer, straw in autumn, white in winter", su[1] > su[0] + 15 && au[0] > au[1] && Math.min(...wi) > 150 && Math.max(...wi) - Math.min(...wi) < 60, JSON.stringify(look));
+  const planted = await page.evaluate(() => {
+    const f = window.__fuji3d, w = f.ways, bad = f.trees.spots.filter((s) => { const x = Math.abs(s.x); return x < 13 || x > w.walk[0] - 0.4 && x < w.walk[1] + 0.4 || x < 18 && s.z < w.cross[0] + 2 && s.z > w.cross[1] - 2; });
+    return { trees: f.trees.spots.length, bad: bad.length };
+  });
+  check("trees keep off the road, the pavement path and the crossing", planted.trees > 20 && planted.bad === 0, JSON.stringify(planted));
+  // the camera is 12 high in the middle of the street; people on the pavement (3.3 tall, 14.85 from the middle) must show below the crowns
+  const lowest = await page.evaluate(() => window.__fuji3d.trees.lowestLeaf), needed = 12 - (12 - 3.3) * 11 / 16.8;
+  check("street trees leave the pavement visible", lowest > needed, `lowest leaf ${lowest.toFixed(1)}, needed ${needed.toFixed(1)}`);
+  await page.evaluate(() => window.__fuji3d.pin(0.95, 70, 0));
+
   // ten simulated minutes of traffic, bicycles and people together at the crossing
   const drive = await page.evaluate(() => {
     const f = window.__fuji3d, d = f.vehicles.driving, starts = { total: 0, offWalk: 0 }, phases = {};
@@ -89,6 +117,13 @@ function colours(buffer) {
   check("every kind of vehicle is out", ["car", "taxi", "bus", "bike"].every((k) => kinds[k] > 0), JSON.stringify(kinds));
   for (const k of ["overlaps", "redRuns", "peopleHit", "hardBrakes"]) check(`traffic: ${k} is 0`, drive[k] === 0, String(drive[k]));
   check("people start only on the walk signal", drive.starts.offWalk === 0, String(drive.starts.offWalk));
+
+  const starts = await page.evaluate(() => {        // after a jump in time the traffic is scattered along the road: nobody may start too close
+    const d = window.__fuji3d.vehicles.driving, was = d.count.hardBrakes;
+    for (let r = 0; r < 600; r++) { d.settle(true); for (let i = 0; i < 40; i++) d.step(0.05, true); }
+    return d.count.hardBrakes - was;
+  });
+  check("no hard braking after a jump in time", starts === 0, `${starts} in 600 starts`);
 
   // people keep apart and bicycles do not hit them, over ten simulated minutes in the finished city
   const crowd = await page.evaluate(() => {

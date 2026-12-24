@@ -14,9 +14,24 @@
   #dock button { min-width: 64px; padding: 7px 12px; border: 0; border-radius: 999px; cursor: pointer; font: 600 12px system-ui, sans-serif; }
   #dock #speed.on { background: #ffd76e; }
   #tod { width: 160px; accent-color: #ffd76e; }
+  #title { position: fixed; top: max(clamp(12px, 2.2vw, 28px), env(safe-area-inset-top)); left: max(clamp(12px, 2.2vw, 28px), env(safe-area-inset-left)); pointer-events: none; color: #173a54; text-shadow: 0 0 10px var(--halo), 0 0 3px var(--halo); font-family: system-ui, sans-serif; }
+  #title h1, #title .kj { font-family: "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", "FujiKanji", serif; }
+  #title h1 { margin: 0; font-size: clamp(30px, 4vw, 56px); font-weight: 600; letter-spacing: .18em; line-height: 1.05; }
+  #title .sub { margin-top: 7px; font-size: clamp(10px, 1.1vw, 12px); letter-spacing: .3em; text-transform: uppercase; }
+  #title .row { display: flex; align-items: baseline; gap: 9px; margin-top: 6px; font-size: clamp(12px, 1.2vw, 14px); letter-spacing: .12em; }
+  #title .kj { font-size: 1.5em; font-weight: 600; letter-spacing: .1em; }
+  #title .bar { width: 170px; height: 3px; margin-top: 11px; border-radius: 2px; background: rgba(128,140,160,.45); overflow: hidden; }
+  #title .bar i { display: block; height: 100%; background: currentColor; transform: scaleX(0); transform-origin: left; }
 </style>
 </head>
 <body>
+<header id="title">
+  <h1>富士山</h1>
+  <div class="sub">Mount Fuji</div>
+  <div class="row"><span class="kj" id="seasonKj">春</span><span id="seasonName">Spring</span><span>·</span><span id="yearLabel">Year 1</span></div>
+  <div class="row"><span class="kj" id="eraKj">村</span><span id="eraName">Village</span></div>
+  <div class="bar"><i id="eraBar"></i></div>
+</header>
 <div id="dock"><button id="play" type="button">Pause</button><button id="speed" type="button" title="Fast forward (F)" aria-label="Fast forward speed">▶▶ 1×</button><button id="restart" type="button" title="Restart (R)">Restart</button><input id="tod" type="range" min="0" max="1000" value="500" aria-label="Time of day"></div>
 <script type="module" src="./main.js"></script>
 </body>

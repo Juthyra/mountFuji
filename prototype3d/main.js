@@ -8,9 +8,14 @@ import {
 import { createPeople } from "./people.js";
 import { createVehicles } from "./vehicles.js";
 import { createDoors, HOUSE, SHOP, AUTO } from "./doors.js";
+import { createSeasons, SEASON_GLSL, GROUND_GLSL } from "./seasons.js";
+import { createTrees, createFalling } from "./trees.js";
+import { createGrass } from "./grass.js";
+import { createLabels } from "./labels.js";
 import { createClock, TOWN_AT, CITY_AT, NEON_AT } from "./clock.js";
 
 var REF = { w: 1600, h: 900, horizon: 592, focal: 1236 };
+var seasons = createSeasons();
 var EYE = 12, DIST = 2000;                        // camera height and distance to the mountain
 var FUJI = { height: 632, halfTop: 45, halfBase: 690, exp: 1.5, snowFrom: .6 };
 
@@ -46,11 +51,11 @@ function fbm(x, y) { return (vnoise(x, y) * 4 + vnoise(x * 2.1, y * 2.1) * 2 + v
 function smooth(a, b, x) { var t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
 
 // a smooth-shaded surface from a (cols+1) x (rows+1) grid of points; point(u, v) returns [x, y, z, Color]
-function surface(cols, rows, point) {
-  var pos = [], col = [], index = [], i, j;
+function surface(cols, rows, point, kind, strength) {      // kind: how the seasons colour it (seasons.js)
+  var pos = [], col = [], index = [], extra = [], i, j;
   for (j = 0; j <= rows; j++) for (i = 0; i <= cols; i++) {
     var p = point(i / cols, j / rows);
-    pos.push(p[0], p[1], p[2]); col.push(p[3].r, p[3].g, p[3].b);
+    pos.push(p[0], p[1], p[2]); col.push(p[3].r, p[3].g, p[3].b); if (p[4] !== undefined) extra.push(p[4]);
   }
   for (j = 0; j < rows; j++) for (i = 0; i < cols; i++) {
     var k = j * (cols + 1) + i, below = k + cols + 1;
@@ -60,12 +65,13 @@ function surface(cols, rows, point) {
   geo.setIndex(index);
   geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
   geo.setAttribute("color", new Float32BufferAttribute(col, 3));
+  if (extra.length) geo.setAttribute("snowAt", new Float32BufferAttribute(extra, 1));
   geo.computeVertexNormals();
-  return new Mesh(geo, new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
+  return new Mesh(geo, seasons.dress(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), kind, strength));
 }
 
 function buildFuji() {
-  var high = new Color(0x6787b8), low = new Color(0x49699c), foot = new Color(0x46677a), snow = new Color(0xf7faff);
+  var high = new Color(0x6787b8), low = new Color(0x49699c), foot = new Color(0x46677a);
   var mesh = surface(480, 150, function (u, t) {                             // t: 0 summit, 1 foot
     var a = u * Math.PI * 2, cx = Math.cos(a), cz = Math.sin(a);
     // gullies run down the slope: noise that varies around the mountain and only slowly downward (sampled on a circle: no seam)
@@ -81,9 +87,8 @@ function buildFuji() {
     var tongue = Math.pow(fbm(gx * 13 + 3, gz * 13 + t * 3.5), 3), line = .73 - tongue * .7 - (fbm(cx * 4 + 9, cz * 4) - .5) * .2 + (fbm(gx * 40, gz * 40 + t * 30) - .5) * .24;
     var rock = low.clone().lerp(high, smooth(.15, .65, h)).lerp(foot, smooth(.34 + (wide - .5) * .5, .06, h));     // forest climbs unevenly
     rock.multiplyScalar(.94 + (fine - .5) * .2 + (rough - .5) * .3);
-    var c = rock.lerp(snow, smooth(line - .025, line + .025, h));
-    return [cx * r, y, cz * r, c];
-  });
+    return [cx * r, y, cz * r, rock, h - line];                                    // the shader draws the snow, its line moves with the seasons
+  }, "fuji");
   mesh.position.set(0, 0, -DIST);
   return mesh;
 }
@@ -91,18 +96,18 @@ scene.add(buildFuji());
 
 // ---- trees: two shapes, built once and drawn many times (instancing). Each is about 2 units tall, standing on y = 0.
 function tree(parts) {                             // parts: [geometry, brightness rgb]
-  var pos = [], col = [];
+  var pos = [], col = [], leaf = [];
   parts.forEach(function (part) {
     var g = part[0].index ? part[0].toNonIndexed() : part[0], p = g.attributes.position;
     for (var i = 0; i < p.count; i++) {
       var y = p.getY(i), light = .72 + .34 * Math.min(1, y / 2);             // darker low down, lighter at the top
-      pos.push(p.getX(i), y, p.getZ(i));
+      pos.push(p.getX(i), y, p.getZ(i)); leaf.push(part[1] === TRUNK ? 0 : 1);
       col.push(part[1][0] * light, part[1][1] * light, part[1][2] * light);
     }
   });
   var geo = new BufferGeometry();
   geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
-  geo.setAttribute("color", new Float32BufferAttribute(col, 3));
+  geo.setAttribute("color", new Float32BufferAttribute(col, 3)); geo.setAttribute("leaf", new Float32BufferAttribute(leaf, 1));
   geo.computeVertexNormals();
   return geo;
 }
@@ -138,14 +143,14 @@ function leafyGeometry() {                         // a trunk and a crown made o
   return tree(parts);
 }
 var PINE = pineGeometry(), LEAFY = leafyGeometry();
-var BARK_AND_LEAF = new MeshLambertMaterial({ vertexColors: true, side: DoubleSide });
+var BARK_AND_LEAF = ["pine", "leafy"].map(function (kind) { return seasons.dress(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), kind); });
 
 // plant `spots` ([x, y, z, size]) with a mix of both kinds, each with its own green, turn and proportions
 function plant(spots, color, seed) {
   var base = new Color(color), dummy = new Object3D();
   [PINE, LEAFY].forEach(function (geometry, kind) {
     var mine = spots.filter(function (p, i) { return (hash(i, seed + 7) < .68 ? 0 : 1) === kind; });
-    var mesh = new InstancedMesh(geometry, BARK_AND_LEAF, mine.length);
+    var mesh = new InstancedMesh(geometry, BARK_AND_LEAF[kind], mine.length);
     mine.forEach(function (p, i) {
       var size = p[3] * (kind ? .88 : 1);
       dummy.position.set(p[0], p[1], p[2]);
@@ -173,7 +178,7 @@ function buildRange(z, depth, peaks, color, seed, trees) {
     var x = (u - .5) * 5200;
     var c = base.clone().multiplyScalar(.86 + .28 * fbm(x / 26 + seed, v * 26));
     return [x, height(x, v), z + (v - .5) * depth, c];
-  }));
+  }, "range", trees ? 1 : z < -2000 ? .15 : .45));
   if (!trees) return;
   var spots = [];
   for (var i = 0; spots.length < trees && i < trees * 4; i++) {
@@ -203,7 +208,7 @@ var mirror = { sunDir: { value: new Vector3(0, 1, 0) }, sunTint: { value: new Co
   skyTop: { value: new Color() }, skyMid: { value: new Color() }, skyLow: { value: new Color() }, trodden: { value: 0 } };       // trodden: 0 village track, 1 busy town street
 var SURFACE_GLSL = [
   "varying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec2 vS;",
-  "uniform vec3 sunDir, sunTint, skyTop, skyMid, skyLow; uniform float sunPower, trodden;",
+  "uniform vec3 sunDir, sunTint, skyTop, skyMid, skyLow; uniform float sunPower, trodden;", SEASON_GLSL,
   "float h2(vec2 p) { p = fract(p * vec2(.1031, .1030)); p += dot(p, p.yx + 33.33); return fract((p.x + p.y) * p.x); }",
   "float n2(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);",
   "  return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }",
@@ -296,7 +301,7 @@ var PATTERN_GLSL = [
   "    float turf = (1.0 - smoothstep(.6, 1.7, mx)) * smoothstep(.42, .62, f2(vW.xz * vec2(.6, .25) + 2.0)) * (1.0 - trodden);",
   "    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.16, .23, .07), turf * .7); diffuseColor.a *= edgeA;",
   "  #endif",
-  "  diffuseColor.rgb *= k;",
+  "  diffuseColor.rgb *= k;", GROUND_GLSL,
   "}"
 ].join("\n");
 var MIRROR_GLSL = [
@@ -329,7 +334,7 @@ function mat(color, kind, extra) {
   m.defines = { KIND: kind };
   m.customProgramCacheKey = function () { return "surface" + kind; };
   m.onBeforeCompile = function (sh) {
-    Object.assign(sh.uniforms, mirror);
+    Object.assign(sh.uniforms, mirror, seasons.uniforms);
     sh.vertexShader = sh.vertexShader
       .replace("#include <common>", "#include <common>\nvarying vec3 vP; varying vec3 vN; varying vec3 vW; varying vec2 vS;")
       .replace("#include <begin_vertex>", "#include <begin_vertex>\nvP = position; vN = normal; vS = modelMatrix[3].xz; vW = (modelMatrix * vec4(position, 1.0)).xyz;");
@@ -370,7 +375,7 @@ function groundHeight(x, z) {
   var dip = smooth(-80.5, -84, z) * (1 - smooth(-103, -106.5, z));
   return .46 - .27 * dip * (1 - smooth(12.6, 14.7, a));
 }
-function flat(color) { return new MeshLambertMaterial({ color: color }); }
+function flat(color) { return seasons.dress(new MeshLambertMaterial({ color: color }), "cap"); }
 function slab(x0, x1, z0, z1, y, material) {                 // a flat rectangle lying on the ground
   var m = new Mesh(new PlaneGeometry(Math.abs(x1 - x0), Math.abs(z0 - z1)), material);
   m.rotation.x = -Math.PI / 2; m.position.set((x0 + x1) / 2, y, (z0 + z1) / 2);
@@ -452,17 +457,6 @@ var pavedStreet = new Group(), dirtStreet = new Group();
 })();
 (function buildDirtRoad() {
   dirtStreet.add(slab(-22, 22, NEAR_Z + 10, END_Z, DIRT_Y, mat(0xc2a574, DIRT, { transparent: true, depthWrite: false })));
-  // grass tufts along the edges: a few leaning blades each
-  var blades = [], i, n = 0, o = new Object3D(), green = new Color(0x6d8a45);
-  for (i = 0; i < 6; i++) blades.push([new ConeGeometry(.07, 1.1 + hash(i, 641) * .7, 3, 1, true).translate(0, .6, 0).rotateZ((hash(i, 642) - .5) * .9).rotateY(i * 1.1).translate((hash(i, 643) - .5) * .5, 0, (hash(i, 644) - .5) * .5), [1, 1, 1]]);
-  var tufts = new InstancedMesh(tree(blades), new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }), 900);
-  for (i = 0; i < 900; i++) {
-    var sd = i % 2 ? 1 : -1, z = NEAR_Z - 8 - Math.pow(hash(i, 645), 1.6) * 420, size = .5 + hash(i, 646) * .8;
-    if (Math.abs(z + 190) < 4) continue;                     // not through the torii's stone feet
-    o.position.set(sd * (10.8 + Math.pow(hash(i, 647), 1.4) * 9), 0, z); o.rotation.y = hash(i, 648) * 6.3; o.scale.setScalar(size); o.updateMatrix();
-    tufts.setMatrixAt(n, o.matrix); tufts.setColorAt(n, green.clone().multiplyScalar(.75 + .5 * hash(i, 649))); n++;
-  }
-  tufts.count = n; tufts.frustumCulled = false; dirtStreet.add(tufts);
   clipTo(dirtStreet, dirtSide); scene.add(dirtStreet);
 })();
 function decal(w, h, paint) {
@@ -553,10 +547,18 @@ var windowGlow = mat(0x35404a, GLASS, { emissive: 0xffbe55, emissiveIntensity: .
 var paperGlow = new MeshLambertMaterial({ color: 0xd9cfb4, emissive: 0xffb04a, emissiveIntensity: 0 });      // shoji paper
 (function buildVillage() {
   var walls = [mat(0xd9ccb0, PLASTER), mat(0x8a6a4c, WOOD), mat(0x6f553f, WOOD)], roofs = [mat(0x59606c, TILE, SHEEN), mat(0xa08a5c, THATCH), mat(0x86724f, THATCH)];
-  var leaves = [mat(0x4f7a3a, LEAF), mat(0x67863f, LEAF)], pot = mat(0x8a5a42, STONE);
-  function bush(g, x, y, z, r, seed) {                  // a few overlapping clumps
-    for (var i = 0; i < 4; i++) part(g, new IcosahedronGeometry(r * (.6 + .4 * hash(i, seed)), 1), leaves[seed % 2], x + (hash(i, seed + 1) - .5) * r * 1.3, y + r * .45 + hash(i, seed + 2) * r * .5, z + (hash(i, seed + 3) - .5) * r * 1.6);
+  var leaves = [mat(0x4a6b34, LEAF, { side: DoubleSide }), mat(0x5d7638, LEAF, { side: DoubleSide })], pot = mat(0x8a5a42, STONE);
+  function foliage(r, seed) {                           // a shrub: single leaves all over a dark, uneven core
+    var pos = [], nor = [], core = new IcosahedronGeometry(r * .78, 1).toNonIndexed(), n = Math.round(60 + 90 * r), v = new Vector3(), a = new Vector3(), b = new Vector3();
+    for (var i = 0; i < n; i++) {
+      var up = hash(i, seed) * 1.5 - .5, ang = i * 2.4, flatR = Math.sqrt(Math.max(0, 1 - up * up)), far = r * (.72 + .34 * hash(i, seed + 1)), size = .13 + .12 * hash(i, seed + 2); v.set(Math.cos(ang) * flatR, up, Math.sin(ang) * flatR);
+      a.set(hash(i, seed + 3) - .5, hash(i, seed + 4) - .5, hash(i, seed + 5) - .5).cross(v).normalize(); b.crossVectors(v, a);
+      var c = [[-1, 0], [0, -.55], [1, 0], [0, .55]].map(function (e) { var out = far + (e[0] > 0 ? .5 : -.2) * size; return [v.x * out + (a.x * e[0] + b.x * e[1]) * size, v.y * out + (a.y * e[0] + b.y * e[1]) * size, v.z * out + (a.z * e[0] + b.z * e[1]) * size]; });
+      [0, 1, 2, 0, 2, 3].forEach(function (k) { pos.push(c[k][0], c[k][1], c[k][2]); nor.push(v.x, v.y, v.z); });
+    }
+    var g = new BufferGeometry(); g.setAttribute("position", new Float32BufferAttribute(pos.concat(Array.from(core.attributes.position.array)), 3)); g.setAttribute("normal", new Float32BufferAttribute(nor.concat(Array.from(core.attributes.normal.array).map(function (k) { return k * .5; })), 3)); return g;
   }
+  function bush(g, x, y, z, r, seed) { part(g, foliage(r, seed).scale(1, .85, 1.15), leaves[seed % 2], x, y + r * .5, z); }
   var wood = mat(0x5a4230, WOOD), glow = windowGlow, stone = mat(0x8f8b84, STONE);
   function part(group, geometry, material, x, y, z) {
     var m = new Mesh(geometry, material); m.position.set(x, y, z); group.add(m); return m;
@@ -1026,7 +1028,10 @@ scene.add(surface(400, 300, function (u, v) {                // rows are packed 
   var x = (u - .5) * 16000, z = -Math.pow(1 - v, 2) * 6000 + 20;
   var k = .86 + .3 * fbm(x / 160, z / 90) + (fbm(x / 14, z / 14) - .5) * .12;
   return [x, 0, z, meadow.clone().multiplyScalar(k)];
-}));
+}, "meadow"));
+var trees = createTrees({ scene: scene, hash: hash, houses: houses, seasons: seasons, wind: mistTime, signs: glowSpots, cityAt: CITY_AT, delayAt: function (z) { return CITY_AT + 2 + (NEAR_Z - z) / PAVE_SPEED; } });
+var grass = createGrass({ scene: scene, hash: hash, houses: houses, seasons: seasons, wind: mistTime, townAt: TOWN_AT });
+var falling = createFalling({ scene: scene, hash: hash }), airLight = new Color(), inAir = "", sunShare = new Color(), labels = createLabels();
 
 // ---- quality: when frames take too long, draw fewer pixels and lighter shadows; recover when there is room again
 var QUALITY = [{ ratio: 2, shadow: 4096, every: 3 }, { ratio: 1.5, shadow: 2048, every: 5 }, { ratio: 1, shadow: 2048, every: 8 }, { ratio: .75, shadow: 1024, every: 14 }];
@@ -1225,9 +1230,11 @@ function tick(now) {
   var key = tod + "/" + Math.min(t, 60);                     // redraw shadows only while something moves, and then on every third frame
   if (key !== shadowKey && frames++ % QUALITY[quality].every === 0) { shadowKey = key; renderer.shadowMap.needsUpdate = true; }
   neons.forEach(function (n) { var p = clamp01((t - n.delay) / .45); n.group.visible = p > 0; n.group.scale.y = Math.max(.001, p); });
-  layPaving(t);
+  layPaving(t); trees.grow(t); grass.update(1 - smooth(CITY_AT, CITY_AT + 3, t), mirror.trodden.value); labels.update(clock);
   cityGround.opacity = smooth(CITY_AT, CITY_AT + 5, t);
   setTime(tod);
+  airLight.copy(hemi.color).multiplyScalar(.2 * hemi.intensity).add(sunShare.copy(sun.color).multiplyScalar(.14 * sun.intensity));
+  inAir = falling.update(seasons.update(clock.year), paused ? 0 : dt * Math.min(2.5, speedNow()), airLight, still ? 0 : renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360)));
   var lit = stars.material.uniforms.fade.value, evening = smooth(.3, .62, (Math.cos(tod * Math.PI * 2) + 1) / 2), on = smooth(NEON_AT + 1, NEON_AT + 6, t);
   neonMats.forEach(function (m, i) {
     var f = still ? 1 : i === 3 ? (Math.sin(now / 90) + Math.sin(now / 37 + 2) + Math.sin(now / 1300) * 1.6 < -1.3 ? .35 : 1) : .95 + .05 * Math.sin(now / 700 + i * 2);
@@ -1269,7 +1276,7 @@ scene.traverse(function (o) {                             // everything solid ta
   o.receiveShadow = true;
   if (o.geometry.type !== "BufferGeometry" && o.geometry.type !== "PlaneGeometry") o.castShadow = true;
 });
-window.__fuji3d = { scene: scene, ways: WAYS, people: people, vehicles: vehicles, doors: doors, camera: camera, quality: function () { return [quality, frameMs]; }, clock: clock, createClock: createClock, speed: speedNow,
+window.__fuji3d = { scene: scene, renderer: renderer, seasons: seasons, trees: trees, inAir: function () { return inAir; }, ways: WAYS, people: people, vehicles: vehicles, doors: doors, camera: camera, quality: function () { return [quality, frameMs]; }, clock: clock, createClock: createClock, speed: speedNow,
   pin: function (v, growthUnits, year) { setPaused(true); clock.tod = v % 1; if (growthUnits !== undefined) { clock.age = growthUnits; held = true; } if (year !== undefined) clock.year = year; } };   // test hook: freeze time of day, growth and season
 setPaused(paused);
 requestAnimationFrame(tick);

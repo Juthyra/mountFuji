@@ -70,7 +70,7 @@ export function createDriving(ctx) {               // ctx: random(), fleet [{ ki
           var need = .8 + Math.max(0, c.v * c.T * .6 + c.v * c.v / root), stopping = c.a * (free - Math.pow(need / Math.max(.3, toLine + .8), 2));
           var hard = c.v * c.v / 2 / Math.max(.3, toLine);
           if (!c.choice) c.choice = yellow && !busy && hard > c.b * 1.1 ? 2 : 1;      // 2: too close to stop comfortably, drive through. The choice sticks
-          if (c.choice === 1) acc = Math.min(acc, stopping);
+          if (c.choice === 1) acc = Math.min(acc, Math.max(stopping, -Math.max(c.b, hard * 1.3)));      // no harder than the distance asks for
         }
         acc = Math.max(-16, Math.min(c.a, acc));
         var jerk = acc > c.acc ? 9 : acc < -7 ? 400 : 24;          // pedals move at a limited speed, except in an emergency
@@ -109,6 +109,8 @@ export function createDriving(ctx) {               // ctx: random(), fleet [{ ki
         c.p = road.from + room * (i + .2 + .5 * rand()); c.v = c.v0 * .7; c.acc = 0; c.choice = 0; c.brake = false;
         c.on = c.p + c.L / 2 < road.zone[0] - 14 || c.p - c.L / 2 > road.zone[1]; place(c);
       });
+      var lane = sameLane(side);                    // nobody starts faster than the gap ahead allows
+      for (var i = lane.length - 2; i >= 0; i--) { var c = lane[i], lead = lane[i + 1], gap = lead.p - lead.L / 2 - c.p - c.L / 2; c.v = Math.max(0, Math.min(c.v, (gap - c.s0) / c.T * .8, lead.v + gap * .2)); }
     });
   }
   return {

@@ -40,7 +40,7 @@ async function openPage(opts = {}) {
   page.on("pageerror", (e) => errors.push(String(e.message || e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
   await page.setViewport({ width: opts.width || 1600, height: opts.height || 900, deviceScaleFactor: 1 });
-  await page.goto(opts.url || PAGE_URL, { waitUntil: "load" });
+  await page.goto(opts.url || PAGE_URL, { waitUntil: "load", timeout: opts.loadTimeout || 30000 });
   await page.waitForFunction(opts.ready || "window.__fuji && typeof window.__fuji.simTest === 'function'", { timeout: opts.ready ? 60000 : 15000 });
   return { browser, page, errors };
 }
